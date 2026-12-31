@@ -2,6 +2,47 @@
 name = "cfi"
 version = "0.1.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "cat-for-images terminal image viewer"
 authors = ["Alexandros McCray <alexandros@amccray.com>"]
 
+[lib]
+name = "cfi"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cfi"
+path = "src/main.rs"
+
+[features]
+default = ["formats-common", "winsize"]
+formats-common = ["png", "jpeg", "webp", "gif", "bmp", "ico"]
+formats-all = ["formats-common", "tiff", "qoi"]
+winsize = ["dep:rustix"]
+
+png = ["image/png"]
+jpeg = ["image/jpeg"]
+webp = ["image/webp"]
+gif = ["image/gif"]
+bmp = ["image/bmp"]
+ico = ["image/ico"]
+tiff = ["image/tiff"]
+qoi = ["image/qoi"]
+
 [dependencies]
+image = { version = "0.25.10", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.7", default-features = false, features = ["termios", "stdio"], optional = true }
+
+[profile.dev]
+opt-level = 0
+debug = true
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false

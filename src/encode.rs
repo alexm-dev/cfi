@@ -50,14 +50,17 @@ impl EncodedImage {
         }
     }
 
+    /// Returns the rendered width in terminal cells.
     pub const fn cols(&self) -> u16 {
         self.cols
     }
 
+    /// Returns the rendered height in terminal cells.
     pub const fn rows(&self) -> u16 {
         self.rows
     }
 
+    /// Returns the protocl image ID.
     pub const fn id(&self) -> Option<ImageId> {
         self.id
     }

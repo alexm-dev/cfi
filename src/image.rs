@@ -122,46 +122,17 @@ impl Image {
         Self::from_raw(width, height, rgba, PixelFormat::Rgba)
     }
 
-    fn from_raw(
-        width: u32,
-        height: u32,
-        pixels: Vec<u8>,
-        pixel_format: PixelFormat,
-    ) -> Result<Self> {
-        if width == 0 || height == 0 {
-            return Err(Error::InvalidDimensions { width, height });
-        }
-
-        let expected = usize::try_from(width)
-            .ok()
-            .and_then(|w| usize::try_from(height).ok()?.checked_mul(w))
-            .and_then(|px| px.checked_mul(pixel_format.channels()))
-            .ok_or(Error::InvalidDimensions { width, height })?;
-
-        if pixels.len() != expected {
-            return Err(Error::InvalidBufferLen {
-                expected,
-                actual: pixels.len(),
-            });
-        }
-
-        Ok(Self {
-            width,
-            height,
-            pixels,
-            pixel_format,
-            format: None,
-        })
-    }
-
+    /// Returns the image width in pixels.
     pub const fn width(&self) -> u32 {
         self.width
     }
 
+    /// Returns the image height in pixels.
     pub const fn height(&self) -> u32 {
         self.height
     }
 
+    /// Returns the detected source format, if decoded form an encoded image.
     pub const fn format(&self) -> Option<Format> {
         self.format
     }
@@ -283,6 +254,38 @@ impl Image {
         };
 
         Cow::Owned(resized)
+    }
+
+    fn from_raw(
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+        pixel_format: PixelFormat,
+    ) -> Result<Self> {
+        if width == 0 || height == 0 {
+            return Err(Error::InvalidDimensions { width, height });
+        }
+
+        let expected = usize::try_from(width)
+            .ok()
+            .and_then(|w| usize::try_from(height).ok()?.checked_mul(w))
+            .and_then(|px| px.checked_mul(pixel_format.channels()))
+            .ok_or(Error::InvalidDimensions { width, height })?;
+
+        if pixels.len() != expected {
+            return Err(Error::InvalidBufferLen {
+                expected,
+                actual: pixels.len(),
+            });
+        }
+
+        Ok(Self {
+            width,
+            height,
+            pixels,
+            pixel_format,
+            format: None,
+        })
     }
 }
 

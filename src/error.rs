@@ -5,16 +5,32 @@ use std::{fmt, io};
 /// Convenience result alias
 pub type Result<T> = std::result::Result<T, Error>;
 
-// Error types that can error while rendering, decoing an image.
+/// Error types that can error while rendering, decoing an image.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
+    /// Underlying I/O error
     Io(io::Error),
+    /// Image data could not be decoded
     Decode(String),
+    /// Image format is unsupported/unrecognized or is disabled by cargo features.
     UnsupportedFormat,
+    /// Active used terminal does not support the supported pixel protocols.
     UnsupportedTerminal,
-    InvalidDimensions { width: u32, height: u32 },
-    InvalidBufferLen { expected: usize, actual: usize },
+    /// Target cell dimensions were 0 or overflowed.
+    InvalidDimensions {
+        /// Invalid width
+        width: u32,
+        /// Invalid height.
+        height: u32,
+    },
+    /// Raw pixel bufffer length doesnt match the dimensions
+    InvalidBufferLen {
+        /// expected byte length
+        expected: usize,
+        /// Actual byte length provided.
+        actual: usize,
+    },
 }
 
 impl fmt::Display for Error {

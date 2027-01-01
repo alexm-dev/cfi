@@ -16,7 +16,7 @@ const USAGE: &str = "\
 usage: cfi [OPTIONS] <IMAGE>
 
 Options:
-  -p, --protocol <kitty|iterm2|sixel> Override detected terminal protocol
+  -p, --protocol <kitty|sixel|iterm2> Override detected terminal protocol
   -c, --cols <N>                      Maximum width in terminal cells
   -r, --rows <N>                      Maximum height in terminal cells
       --fit <contain|exact>           Scaling mode (default: contain)
@@ -91,14 +91,8 @@ fn parse_args() -> Result<Option<Cli>, String> {
 }
 
 fn parse_protocol(s: &str) -> Result<Protocol, String> {
-    match s.to_ascii_lowercase().as_str() {
-        "kitty" => Ok(Protocol::Kitty),
-        "iterm2" => Ok(Protocol::ITerm2),
-        "sixel" => Ok(Protocol::Sixel),
-        _ => Err(format!(
-            "unsupported protocol: {s} (expected kitty, iterm2, or sixel)"
-        )),
-    }
+    Protocol::from_name(s)
+        .ok_or_else(|| format!("unsupported protocol: {s} (expected kitty, iterm2, or sixel)"))
 }
 
 fn parse_fit(s: &str) -> Result<FitMode, String> {
@@ -134,6 +128,7 @@ fn run(cli: Cli) -> cfi::Result<()> {
     let img = Image::open(&cli.path)?;
     let stdout = io::stdout();
     let mut out = stdout.lock();
+
     img.draw(&term, &opts, &mut out)?;
     out.write_all(NEWLINE)?;
     out.flush()?;

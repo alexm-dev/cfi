@@ -2,13 +2,82 @@
 
 A stateless utility and Rust library for drawing images directly in the terminal.
 
-`cfi` writes **no** temp files, keeps no cache, and requires no configuration.
+`cfi` writes **no** temp files, keeps no cache, requires no configuration and spawns **no** external helper binaries or overlay windows.
 
-Protocols supported:
-- Kitty
-- Sixel (WIP)
-- iTerm (WIP)
+## Protocols
 
-No external helper binaries for overlay windows.  
-Low footprint only using `iamge` for decoding, `flate2` for zlib compression and Unix-only `rustix` for terminal size detection.
+| Protocol | Auto-detected terminals                                                                |
+|----------|----------------------------------------------------------------------------------------|
+| Kitty    | Kitty, Ghostty, WezTerm, Konsole                                                       |
+| Sixel    | foot, mlterm, Contour, BlackBox, yaft *(for xterm / Windows Terminal use `-p sixel`)* |
+| iTerm2   | iTerm2, mintty, Rio                                                                    |
 
+
+Unsupported terminals return `Error::UnsupportedTerminal` instead of a blurry fallback.
+
+## CLI
+
+```sh
+cfi photo.jpg
+cfi -p sixel --fast -c 80 -r 24 photo.jpg
+cfi --fit exact -c 60 -r 20 banner.webp
+```
+
+Options:
+- `-p, --protocol <kitty|iterm2|sixel>` - override detected protocol
+- `-c, --cols <N>` / `-r, --rows <N>` - max dimensions in terminal cells
+- `--fit <contain|exact>` - scaling mode (default: `contain`)
+- `--fast` - fast area/bilinear resizer and undithered Sixel
+
+## Library
+
+Simple inline draw:
+
+```rust
+use std::io;
+use cfi::{Image, Options, Terminal};
+
+let term = Terminal::from_env();
+let img = Image::open("photo.jpg")?;
+
+img.draw(&term, &Options::new(), &mut io::stdout().lock())?;
+```
+
+Off-thread TUI rendering (`Image::open` and `Image::encode` are synchronous and `Send + Sync`):
+
+```rust
+use std::io;
+use cfi::{Image, Options, Rect, Terminal};
+
+let term = Terminal::from_env();
+let area = Rect::new(2, 1, 60, 20);
+let opts = Options::new().with_area(area);
+
+// Worker thread: decode, resize, and encode without terminal I/O.
+let encoded = Image::open("photo.jpg")?.encode(&term, &opts)?;
+
+// Render thread: flush after drawing the TUI frame.
+let mut out = io::stdout().lock();
+encoded.write_at(area.x, area.y, &mut out)?;
+
+// Delete a Kitty image when closing.
+// Not needed for Sixel/iTerm2
+if let Some(id) = encoded.id() {
+    id.clear(&mut out)?;
+}
+```
+
+## Cargo Features
+
+| Feature | Default | Description |
+|---------|---------|-------------|
+| `formats-common` | yes | `png`, `jpeg`, `webp`, `gif`, `bmp`, `ico` |
+| `formats-all` | no | `formats-common` + `tiff`, `qoi` |
+| `winsize` | yes | OS terminal size detection (`rustix` on Unix, `windows-sys` on Windows) |
+| `kitty-zlib` | yes | Fast zlib compression (`o=z`) for Kitty payloads (`flate2`) |
+
+Individual format features (`png`, `jpeg`, `webp`, `gif`, `bmp`, `ico`, `tiff`, `qoi`) can be enabled selectively with `default-features = false`.
+
+## License
+
+Dual-licensed under MIT or Apache-2.0.

@@ -16,6 +16,7 @@ const WEBP_HEADER_LEN: usize = WEBP_TAG_OFFSET + WEBP_HEADER.len();
 
 /// Image formats recognized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(missing_docs)]
 #[non_exhaustive]
 pub enum Format {
     Png,

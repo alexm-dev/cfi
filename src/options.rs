@@ -1,62 +1,72 @@
 //! Rendering options and layout
 
-/// 8bit RGB color
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 8-bit RGB color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rgb {
+    /// Red channel (`0..=255`)
     pub r: u8,
+    /// Green chanel (`0..=255`)
     pub g: u8,
+    /// Blue channel (`0..=255`)
     pub b: u8,
 }
 
 impl Rgb {
-    /// Creates an RGB color
+    /// Creates an RGB color.
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
     }
 }
 
-/// Terminal cell rectangle using `(x, y)` coordinates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Terminal cell rectangle using 0-based `(x, y)` coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rect {
+    /// 0-based column offset from the left side.
     pub x: u16,
+    /// 0-based row offster from the top side.
     pub y: u16,
+    /// Width in terminal cells.
     pub cols: u16,
+    /// Height in terminal cells.
     pub rows: u16,
 }
 
 impl Rect {
-    /// Creates a cell rectanlge at `(x, y)` with size `cols` * `rows`
+    /// Creates a cell rectangle at `(x, y)` with size `cols` × `rows`.
     pub const fn new(x: u16, y: u16, cols: u16, rows: u16) -> Self {
         Self { x, y, cols, rows }
     }
 
+    /// Returns `true` if `cols` or `rows` is zero.
     pub const fn is_empty(self) -> bool {
         self.cols == 0 || self.rows == 0
     }
 }
 
-/// How an image scales into its bounds
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// How an image scales into its target bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum FitMode {
-    /// Preserves aspect ratio and fits inside the target bound
+    /// Preserves aspect ratio and fits inside the target bounds.
     #[default]
     Contain,
-    /// Strechtes to fill the exact target bounds
+    /// Stretches to fill the exact target bounds.
     Exact,
 }
 
-/// Sampling quality used for resizing an image.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Resampling quality used when resizing or encoding an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Filter {
+    /// Fast area/bilinear resizing and undithered quantization
     #[default]
     Fast,
+    /// Lanczos3 resizing and Floyd-Steinberg Sixel dithering.
     Quality,
 }
 
-/// Configuration for encoding and placing an image
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Configuration for encoding and placing an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Options {
     area: Option<Rect>,
     max_cells: Option<(u16, u16)>,
@@ -66,6 +76,7 @@ pub struct Options {
 }
 
 impl Options {
+    /// Creates default rendering options with: `FitMode::Contain`, `Filter::Fast`
     pub const fn new() -> Self {
         Self {
             area: None,
@@ -76,15 +87,17 @@ impl Options {
         }
     }
 
-    /// Positions the image in a terminal based rectangle
+    /// Positions the image inside a terminal cell rectangle, clearing any `max_cells` limit.
     pub const fn with_area(mut self, area: Rect) -> Self {
         self.area = Some(area);
+        self.max_cells = None;
         self
     }
 
-    /// Sets the max inline output to at most `cols` x `rows` cells when `area` is unsed.
+    /// Caps inline output to at most `cols` × `rows` cells, clearing any positioned `area`.
     pub const fn with_max_cells(mut self, cols: u16, rows: u16) -> Self {
         self.max_cells = Some((cols, rows));
+        self.area = None;
         self
     }
 
@@ -106,22 +119,27 @@ impl Options {
         self
     }
 
+    /// Returns the positioned terminal rectangle, if set.
     pub const fn area(&self) -> Option<Rect> {
         self.area
     }
 
+    /// Returns the inline `(cols, rows)` cell limit, if set.
     pub const fn max_cells(&self) -> Option<(u16, u16)> {
         self.max_cells
     }
 
+    /// Returns the background color used.
     pub const fn bg(&self) -> Option<Rgb> {
         self.bg
     }
 
+    /// Returns the active scaling mode.
     pub const fn fit(&self) -> FitMode {
         self.fit
     }
 
+    /// Returns the active resamling and encoding quality filter.
     pub const fn filter(&self) -> Filter {
         self.filter
     }

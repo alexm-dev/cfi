@@ -1,6 +1,6 @@
 //! Terminal capability and geometry detection from environment variables and OS window size.
 
-use std::env;
+use std::{env, fmt};
 
 const DEFAULT_CELL_WIDTH_PX: u16 = 8;
 const DEFAULT_CELL_HEIGHT_PX: u16 = 16;
@@ -37,8 +37,16 @@ const SIXEL_ENV_VARS: &[&str] = &["MLTERM", "CONTOUR_PROFILE"];
 const SIXEL_TERM_PROGRAMS: &[&str] = &["contour", "BlackBox"];
 const SIXEL_TERM_SUBSTRINGS: &[&str] = &["foot", "mlterm", "yaft"];
 
+const PROTOCOL_NAME_KITTY: &str = "kitty";
+const PROTOCOL_NAME_ITERM2: &str = "iterm2";
+const PROTOCOL_NAME_SIXEL: &str = "sixel";
+
+const MUX_NAME_TMUX: &str = "tmux";
+const MUX_NAME_ZELLIJ: &str = "zellij";
+const MUX_NAME_SCREEN: &str = "screen";
+
 /// Native pixel graphics protocol supported by a terminal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Protocol {
     /// Kitty graphics protocol.
@@ -49,21 +57,70 @@ pub enum Protocol {
     Sixel,
 }
 
+impl Protocol {
+    /// Parses a protocol name case-insensitively (`kitty`, `iterm2`, `sixel`).
+    pub fn from_name(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case(PROTOCOL_NAME_KITTY) {
+            Some(Self::Kitty)
+        } else if name.eq_ignore_ascii_case(PROTOCOL_NAME_ITERM2) {
+            Some(Self::ITerm2)
+        } else if name.eq_ignore_ascii_case(PROTOCOL_NAME_SIXEL) {
+            Some(Self::Sixel)
+        } else {
+            None
+        }
+    }
+
+    /// Returns the lowercase protocol name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Kitty => PROTOCOL_NAME_KITTY,
+            Self::ITerm2 => PROTOCOL_NAME_ITERM2,
+            Self::Sixel => PROTOCOL_NAME_SIXEL,
+        }
+    }
+}
+
+impl fmt::Display for Protocol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// Terminal multiplexer detected from the environment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Multiplexer {
-    None,
+    /// tmux terminal multiplexer.
     Tmux,
+    /// Zellij terminal workspace.
     Zellij,
+    /// GNU Screen multiplexer.
     Screen,
+}
+
+impl Multiplexer {
+    /// Returns the lowercase multiplexer name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Tmux => MUX_NAME_TMUX,
+            Self::Zellij => MUX_NAME_ZELLIJ,
+            Self::Screen => MUX_NAME_SCREEN,
+        }
+    }
+}
+
+impl fmt::Display for Multiplexer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 /// Detected terminal capabilities and cell geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Terminal {
     protocol: Option<Protocol>,
-    mux: Multiplexer,
+    mux: Option<Multiplexer>,
     size_cells: (u16, u16),
     cell_px: (u16, u16),
 }
@@ -135,14 +192,17 @@ impl Terminal {
         self.protocol.is_some()
     }
 
-    pub const fn multiplexer(&self) -> Multiplexer {
+    /// Returns the detected terminal multiplexer, if any.
+    pub const fn multiplexer(&self) -> Option<Multiplexer> {
         self.mux
     }
 
+    /// Returns the estimated cell dimensions `(width, height)` in pixels.
     pub const fn cell_px(&self) -> (u16, u16) {
         self.cell_px
     }
 
+    /// Returns the terminal dimensions `(cols, rows)` in character cells.
     pub const fn size_cells(&self) -> (u16, u16) {
         self.size_cells
     }
@@ -150,8 +210,8 @@ impl Terminal {
     fn detect_from_lookup(get: impl Fn(&str) -> Option<String>) -> Self {
         let mux = detect_mux(&get);
         let protocol = match mux {
-            Multiplexer::None => detect_protocol(&get),
-            _ => None,
+            None => detect_protocol(&get),
+            Some(_) => None,
         };
 
         Self {
@@ -176,11 +236,11 @@ fn detect_protocol(get: &impl Fn(&str) -> Option<String>) -> Option<Protocol> {
     None
 }
 
-fn detect_mux(get: &impl Fn(&str) -> Option<String>) -> Multiplexer {
+fn detect_mux(get: &impl Fn(&str) -> Option<String>) -> Option<Multiplexer> {
     MUX_RULES
         .iter()
         .find(|&&(_, keys)| any_env_set(get, keys))
-        .map_or(Multiplexer::None, |&(mux, _)| mux)
+        .map(|&(mux, _)| mux)
 }
 
 fn any_env_set(get: &impl Fn(&str) -> Option<String>, keys: &[&str]) -> bool {
@@ -413,13 +473,25 @@ mod tests {
     #[test]
     fn multiplexer_overrides_inherited_terminal_vars() {
         let term = detect(&[("KITTY_WINDOW_ID", "1"), ("TMUX", "/tmp/tmux-1000/default")]);
-        assert_eq!(term.multiplexer(), Multiplexer::Tmux);
+        assert_eq!(term.multiplexer(), Some(Multiplexer::Tmux));
         assert_eq!(term.protocol(), None);
         assert!(!term.is_supported());
 
         let alacritty = detect(&[("TERM", "alacritty")]);
-        assert_eq!(alacritty.multiplexer(), Multiplexer::None);
+        assert_eq!(alacritty.multiplexer(), None);
         assert_eq!(alacritty.protocol(), None);
+    }
+
+    #[test]
+    fn protocol_name_roundtrip() {
+        for proto in [Protocol::Kitty, Protocol::ITerm2, Protocol::Sixel] {
+            assert_eq!(Protocol::from_name(proto.name()), Some(proto));
+            assert_eq!(
+                Protocol::from_name(&proto.to_string().to_uppercase()),
+                Some(proto)
+            );
+        }
+        assert_eq!(Protocol::from_name("unknown"), None);
     }
 
     #[test]

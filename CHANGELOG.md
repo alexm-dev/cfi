@@ -2,7 +2,7 @@
 
 All the changes made to cfi are documented here
 
-## [0.1.0]
+## [0.1.0] - 2027-01-01
 
 #### Initial release of `cfi` (cat-for-images), a stateless CLI and Rust library for drawing native pixel images in the terminal.
 

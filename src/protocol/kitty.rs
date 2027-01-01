@@ -20,11 +20,12 @@ const ZLIB_CAPACITY_DIVISOR: usize = 2;
 const KITTY_FORMAT_RGB: u8 = 24;
 const KITTY_FORMAT_RGBA: u8 = 32;
 const KITTY_QUIET_ALL: u8 = 2;
-const KITTY_DELETE_PREFIX: &[u8] = b"\x1b_Ga=d,d=I,i=";
 const KITTY_APC_END: &[u8] = b"\x1b\\";
 const KITTY_MORE_YES: u8 = 1;
 const KITTY_MORE_NO: u8 = 0;
 const KITTY_CURSOR_STATIC: &str = ",C=1";
+const KITTY_DELETE_PLACEMENT: &[u8] = b"\x1b_Ga=d,d=i,q=2,i=";
+const KITTY_DELETE_DATA: &[u8] = b"\x1b_Ga=d,d=I,q=2,i=";
 
 static NEXT_IMAGE_ID: AtomicU32 = AtomicU32::new(1);
 
@@ -115,8 +116,12 @@ fn maybe_compress(pixels: &[u8]) -> (Cow<'_, [u8]>, bool) {
 
 /// Writes the Kitty graphics escape sequence that deletes `id`.
 pub(crate) fn clear(id: ImageId, out: &mut impl Write) -> io::Result<()> {
-    out.write_all(KITTY_DELETE_PREFIX)?;
-    write!(out, "{}", id.get())?;
+    let raw = id.get();
+    out.write_all(KITTY_DELETE_PLACEMENT)?;
+    write!(out, "{raw}")?;
+    out.write_all(KITTY_APC_END)?;
+    out.write_all(KITTY_DELETE_DATA)?;
+    write!(out, "{raw}")?;
     out.write_all(KITTY_APC_END)
 }
 

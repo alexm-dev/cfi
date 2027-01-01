@@ -42,9 +42,10 @@ jobs:
       - name: Organize release assets for archiving
         shell: bash
         run: |
+          VERSION="${TAG#v}"
           for dir in artifacts/bin-*; do
             platform=${dir#artifacts/bin-}
-            outdir="$dir/cfi-$platform"
+            outdir="$dir/cfi-${VERSION}-${platform}"
             mkdir -p "$outdir/"
 
             if [ -f "$dir/cfi.exe" ]; then
@@ -59,10 +60,11 @@ jobs:
       - name: Create archives
         shell: bash
         run: |
+          VERSION="${TAG#v}"
           mkdir -p dist
           for dir in artifacts/bin-*; do
             platform=${dir#artifacts/bin-}
-            outdir="cfi-$platform"
+            outdir="cfi-${VERSION}-${platform}"
 
             if [[ "$platform" == *"windows"* ]]; then
               (cd "$dir" && zip -r "../../dist/${outdir}.zip" "$outdir")

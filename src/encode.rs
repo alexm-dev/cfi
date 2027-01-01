@@ -114,6 +114,9 @@ mod tests {
     fn clears_kitty_image_by_id() {
         let mut out = Vec::new();
         ImageId::new(42).clear(&mut out).unwrap();
-        assert_eq!(out, b"\x1b_Ga=d,d=I,i=42\x1b\\");
+        assert_eq!(
+            out,
+            b"\x1b_Ga=d,d=i,q=2,i=42\x1b\\\x1b_Ga=d,d=I,q=2,i=42\x1b\\"
+        );
     }
 }

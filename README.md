@@ -15,6 +15,27 @@ A stateless utility and Rust library for drawing images directly in the terminal
 
 Unsupported terminals return `Error::UnsupportedTerminal` instead of a blurry fallback.
 
+## Installation
+
+### Cargo
+
+```sh
+cargo install cfi
+```
+
+### Pre-build binaries
+
+Download the archive for your platfom from the [Releases](https://github.com/alexm-dev/cfi/releases) page, verify agains `SHA256SUMS.txt`, and place `cfi` (`cfi.exe` on windows) on your `PATH`.
+
+### From source
+
+```sh
+git clone https://github.com/alexm-dev/cfi
+cd cfi
+cargo build --release
+cargo install --path .
+```
+
 ## CLI
 
 ```sh

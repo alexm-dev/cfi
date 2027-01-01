@@ -71,6 +71,9 @@ jobs:
             platform: macos-aarch64
             use_cross: false
 
+    env:
+      RELEASE_BUILD: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -122,6 +125,29 @@ jobs:
           fi
         shell: bash
 
+      - name: Prepare binary (Linux/macOS)
+        if: env.RELEASE_BUILD == 'true' && runner.os != 'Windows'
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/cfi" dist/cfi
+          chmod +x dist/cfi
+        shell: bash
+
+      - name: Prepare binary (Windows)
+        if: env.RELEASE_BUILD == 'true' && runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/cfi.exe" dist/cfi.exe
+        shell: pwsh
+
+      - name: Upload artifact
+        if: env.RELEASE_BUILD == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-${{ matrix.platform }}
+          path: dist/cfi*
+          if-no-files-found: error
+
   clippy:
     name: Clippy (${{ matrix.os }})
     needs: lockfile
@@ -141,7 +167,6 @@ jobs:
         run: |
           cargo clippy --locked --all-targets --all-features -- -D warnings
           cargo clippy --locked --all-targets --no-default-features -- -D warnings
-
 
   fmt:
     name: Formatting

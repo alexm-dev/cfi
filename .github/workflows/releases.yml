@@ -1,0 +1,132 @@
+name: Release cfi Cross-Platform Binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  # Publish an existing tag manually: gh workflow run releases.yml --ref <tag> -f dry_run=false
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and package only, skip publishing'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    if: github.actor == 'alexm-dev' && github.triggering_actor == 'alexm-dev' && (github.ref_type == 'tag' || inputs.dry_run)
+    uses: ./.github/workflows/rust.yml
+
+  release:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+      PUBLISH: ${{ github.ref_type == 'tag' && !inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          pattern: bin-*
+
+      - name: Organize release assets for archiving
+        shell: bash
+        run: |
+          for dir in artifacts/bin-*; do
+            platform=${dir#artifacts/bin-}
+            outdir="$dir/cfi-$platform"
+            mkdir -p "$outdir/"
+
+            if [ -f "$dir/cfi.exe" ]; then
+              mv "$dir/cfi.exe" "$outdir/"
+            elif [ -f "$dir/cfi" ]; then
+              mv "$dir/cfi" "$outdir/"
+            fi
+            cp README.md LICENSE-MIT LICENSE-APACHE "$outdir/"
+            cp CHANGELOG.md "$outdir/"
+          done
+
+      - name: Create archives
+        shell: bash
+        run: |
+          mkdir -p dist
+          for dir in artifacts/bin-*; do
+            platform=${dir#artifacts/bin-}
+            outdir="cfi-$platform"
+
+            if [[ "$platform" == *"windows"* ]]; then
+              (cd "$dir" && zip -r "../../dist/${outdir}.zip" "$outdir")
+            else
+              tar -czvf "dist/${outdir}.tar.gz" -C "$dir" "$outdir"
+            fi
+          done
+
+      - name: Calculate SHA256SUMS
+        shell: bash
+        run: |
+          cd dist
+          sha256sum cfi-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload dry run assets
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dry-run
+          path: dist/*
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: env.PUBLISH == 'true'
+        with:
+          subject-path: |
+            dist/cfi-*
+            dist/SHA256SUMS.txt
+
+      - name: Extract changelog section
+        id: extract_changelog
+        if: env.PUBLISH == 'true'
+        shell: bash
+        run: |
+          VERSION="${TAG#v}"
+          sed 's/\r//' CHANGELOG.md > clean_changelog.md
+          awk -v ver="$VERSION" '
+            BEGIN { ver_pattern = "\\[v?" ver "\\]" }
+            $0 ~ "^#+ " ver_pattern { p=1; next }
+            p && ($0 ~ "^---" || $0 ~ "^## \\[") { p=0; exit }
+            p { print }
+          ' clean_changelog.md > release_notes.md
+          sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' release_notes.md
+          if [ ! -s release_notes.md ]; then
+            echo "Error: Extraction failed for version $VERSION"
+            exit 1
+          fi
+
+      - name: Fail if release exists
+        if: env.PUBLISH == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Aborting."
+            exit 1
+          fi
+
+      - name: Create release and upload assets
+        if: env.PUBLISH == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${TAG#v}"
+          gh release create "$TAG" dist/* --title "cfi $VERSION" --notes-file release_notes.md

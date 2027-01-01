@@ -5,6 +5,11 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "cat-for-images terminal image viewer"
 authors = ["Alexandros McCray <alexandros@amccray.com>"]
+readme = "README.md"
+repository = "https://github.com/alexm-dev/cfi"
+keywords = ["terminal", "image", "kitty", "sixel", "cli"]
+categories = ["command-line-utilities", "command-line-interface", "multimedia::images"]
+exclude = [".github/"]
 
 [lib]
 name = "cfi"

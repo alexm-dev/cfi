@@ -1,0 +1,21 @@
+# Changelog
+
+All the changes made to cfi are documented here
+
+## [0.1.0]
+
+#### Initial release of `cfi` (cat-for-images), a stateless CLI and Rust library for drawing native pixel images in the terminal.
+
+### Added
+- Kitty graphics protocol encoder (RGB `f=24` and RGBA `f=32`, optional `kitty-zlib` compression, quiet mode, image IDs and clearing)
+- iTerm2 inline image protocol encoder.
+- Sixel encoder in pure `std`
+- Format detection from header bytes and file extensions with feature gated decoders (`png`, `jpeg`, `webp`, `gif`, `bmp`, `ico`, `tiff`, `qoi`)
+- RGB/RGBA preservation to avoid redundant work on opaque images
+- Fixed-point area/bilinear fast resizer (`Filter::Fast`) alongside Lanczos3 (`Filter::Quality`)
+- Non-intrusive terminal and multiplexer detection using environment variables and OS window-size queries, with no escape-sequence probing.
+- Stateless, `Send + Sync` library API (`Image::encode` -> `EncodedImage` for TUIs, `Image::draw` for inline output)
+- Standalone `cfi` CLI.
+
+
+---

@@ -138,7 +138,10 @@ jobs:
           rustup update stable --no-self-update
           rustup component add clippy
       - name: Run Clippy
-        run: cargo clippy --locked --all-targets --no-default-features -- -D warnings
+        run: |
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo clippy --locked --all-targets --no-default-features -- -D warnings
+
 
   fmt:
     name: Formatting

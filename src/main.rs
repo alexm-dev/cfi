@@ -16,13 +16,13 @@ const USAGE: &str = "\
 usage: cfi [OPTIONS] <IMAGE>
 
 Options:
-  -p, --protocol <kitty|iterm2>     Override detected terminal protocol
-  -c, --cols <N>                    Maximum width in terminal cells
-  -r, --rows <N>                    Maximum height in terminal cells
-      --fit <contain|exact>         Scaling mode (default: contain)
-      --fast                        Use fast resampling filter
-  -h, --help                        Print help
-  -V, --version                     Print version";
+  -p, --protocol <kitty|iterm2|sixel> Override detected terminal protocol
+  -c, --cols <N>                      Maximum width in terminal cells
+  -r, --rows <N>                      Maximum height in terminal cells
+      --fit <contain|exact>           Scaling mode (default: contain)
+      --fast                          Use fast resampling filter
+  -h, --help                          Print help
+  -V, --version                       Print version";
 
 struct Cli {
     path: PathBuf,
@@ -94,8 +94,9 @@ fn parse_protocol(s: &str) -> Result<Protocol, String> {
     match s.to_ascii_lowercase().as_str() {
         "kitty" => Ok(Protocol::Kitty),
         "iterm2" => Ok(Protocol::ITerm2),
+        "sixel" => Ok(Protocol::Sixel),
         _ => Err(format!(
-            "unsupported protocol: {s} (expected kitty or iterm2)"
+            "unsupported protocol: {s} (expected kitty, iterm2, or sixel)"
         )),
     }
 }

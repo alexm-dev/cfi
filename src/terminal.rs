@@ -33,6 +33,10 @@ const ITERM2_ENV_VARS: &[&str] = &["ITERM_SESSION_ID"];
 const ITERM2_LC_TERMINALS: &[&str] = &["iTerm2"];
 const ITERM2_TERM_PROGRAMS: &[&str] = &["iTerm.app", "mintty", "rio"];
 
+const SIXEL_ENV_VARS: &[&str] = &["MLTERM", "CONTOUR_PROFILE"];
+const SIXEL_TERM_PROGRAMS: &[&str] = &["contour", "BlackBox"];
+const SIXEL_TERM_SUBSTRINGS: &[&str] = &["foot", "mlterm", "yaft"];
+
 /// Native pixel graphics protocol supported by a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -41,6 +45,8 @@ pub enum Protocol {
     Kitty,
     /// iTerm2 inline image protocol (OSC 1337).
     ITerm2,
+    /// Sixel graphics protocol (DCS).
+    Sixel,
 }
 
 /// Terminal multiplexer detected from the environment.
@@ -164,6 +170,9 @@ fn detect_protocol(get: &impl Fn(&str) -> Option<String>) -> Option<Protocol> {
     if supports_iterm2(get) {
         return Some(Protocol::ITerm2);
     }
+    if supports_sixel(get) {
+        return Some(Protocol::Sixel);
+    }
     None
 }
 
@@ -204,6 +213,12 @@ fn supports_iterm2(get: &impl Fn(&str) -> Option<String>) -> bool {
     any_env_set(get, ITERM2_ENV_VARS)
         || env_in(get, ENV_LC_TERMINAL, ITERM2_LC_TERMINALS)
         || env_in(get, ENV_TERM_PROGRAM, ITERM2_TERM_PROGRAMS)
+}
+
+fn supports_sixel(get: &impl Fn(&str) -> Option<String>) -> bool {
+    any_env_set(get, SIXEL_ENV_VARS)
+        || env_in(get, ENV_TERM_PROGRAM, SIXEL_TERM_PROGRAMS)
+        || env_contains(get, ENV_TERM, SIXEL_TERM_SUBSTRINGS)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -368,6 +383,30 @@ mod tests {
         assert_eq!(
             detect(&[("TERM_PROGRAM", "WezTerm"), ("LC_TERMINAL", "iTerm2")]).protocol(),
             Some(Protocol::Kitty)
+        );
+    }
+
+    #[test]
+    fn detects_sixel_terminals() {
+        assert_eq!(
+            detect(&[("TERM", "foot")]).protocol(),
+            Some(Protocol::Sixel)
+        );
+        assert_eq!(
+            detect(&[("TERM", "foot-extra")]).protocol(),
+            Some(Protocol::Sixel)
+        );
+        assert_eq!(
+            detect(&[("MLTERM", "3.9.3")]).protocol(),
+            Some(Protocol::Sixel)
+        );
+        assert_eq!(
+            detect(&[("TERM_PROGRAM", "contour")]).protocol(),
+            Some(Protocol::Sixel)
+        );
+        assert_eq!(
+            detect(&[("TERM_PROGRAM", "BlackBox")]).protocol(),
+            Some(Protocol::Sixel)
         );
     }
 

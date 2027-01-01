@@ -217,6 +217,16 @@ impl Image {
                 target.rows,
                 opts.fit(),
             ),
+            Protocol::Sixel => Ok(protocol::sixel::encode(
+                &pixels,
+                self.pixel_format,
+                target.px_w,
+                target.px_h,
+                target.cols,
+                target.rows,
+                opts.bg(),
+                opts.filter(),
+            )),
         }
     }
 

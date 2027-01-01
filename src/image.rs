@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::Path;
 
 use image::imageops::FilterType;
-use image::{ImageBuffer, Rgba};
+use image::{ImageBuffer, Rgb, Rgba};
 
 use crate::encode::{EncodedImage, ImageId};
 use crate::error::{Error, Result};
@@ -16,6 +16,8 @@ use crate::protocol::{self, halfblock::PIXELS_PER_CELL_ROW};
 use crate::terminal::{MIN_DIMENSION, Protocol, Terminal};
 
 pub(crate) const RGBA_CHANNELS: usize = 4;
+pub(crate) const RGB_CHANNELS: usize = 3;
+
 const MIN_PIXEL_DIM: u32 = 1;
 const NO_UPSCALE_LIMIT: f64 = 1.0;
 
@@ -26,12 +28,28 @@ struct TargetSize {
     rows: u16,
 }
 
-/// Decoded 8-bit RGBA image ready to be encoded for a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PixelFormat {
+    Rgb,
+    Rgba,
+}
+
+impl PixelFormat {
+    pub(crate) const fn channels(self) -> usize {
+        match self {
+            Self::Rgb => RGB_CHANNELS,
+            Self::Rgba => RGBA_CHANNELS,
+        }
+    }
+}
+
+/// Decoded 8-bit RGB or RGBA image ready to be encoded for a terminal.
 #[derive(Debug, Clone)]
 pub struct Image {
     width: u32,
     height: u32,
-    rgba: Vec<u8>,
+    pixels: Vec<u8>,
+    pixel_format: PixelFormat,
     format: Option<Format>,
 }
 
@@ -59,8 +77,17 @@ impl Image {
             return Err(Error::UnsupportedFormat);
         }
 
-        let decoded = image::load_from_memory(bytes)?.into_rgba8();
-        let (width, height) = decoded.dimensions();
+        let decoded = image::load_from_memory(bytes)?;
+        let (width, height, pixels, pixel_format) = if decoded.color().has_alpha() {
+            let rgba = decoded.into_rgba8();
+            let (w, h) = rgba.dimensions();
+            (w, h, rgba.into_raw(), PixelFormat::Rgba)
+        } else {
+            let rgb = decoded.into_rgb8();
+            let (w, h) = rgb.dimensions();
+            (w, h, rgb.into_raw(), PixelFormat::Rgb)
+        };
+
         if width == 0 || height == 0 {
             return Err(Error::InvalidDimensions { width, height });
         }
@@ -68,9 +95,19 @@ impl Image {
         Ok(Self {
             width,
             height,
-            rgba: decoded.into_raw(),
+            pixels,
+            pixel_format,
             format,
         })
+    }
+
+    /// Creates an image from raw 8-bit RGB pixels in row-major order.
+    ///
+    /// # Errors
+    /// Returns [`Error::InvalidDimensions`] if `width` or `height` is zero, or
+    /// [`Error::InvalidBufferLen`] if `rgb.len() != width * height * 3`.
+    pub fn from_rgb(width: u32, height: u32, rgb: Vec<u8>) -> Result<Self> {
+        Self::from_raw(width, height, rgb, PixelFormat::Rgb)
     }
 
     /// Creates an image from raw 8-bit RGBA pixels in row-major order.
@@ -79,6 +116,15 @@ impl Image {
     /// Returns [`Error::InvalidDimensions`] if `width` or `height` is zero, or
     /// [`Error::InvalidBufferLen`] if `rgba.len() != width * height * 4`.
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self> {
+        Self::from_raw(width, height, rgba, PixelFormat::Rgba)
+    }
+
+    fn from_raw(
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+        pixel_format: PixelFormat,
+    ) -> Result<Self> {
         if width == 0 || height == 0 {
             return Err(Error::InvalidDimensions { width, height });
         }
@@ -86,20 +132,21 @@ impl Image {
         let expected = usize::try_from(width)
             .ok()
             .and_then(|w| usize::try_from(height).ok()?.checked_mul(w))
-            .and_then(|px| px.checked_mul(RGBA_CHANNELS))
+            .and_then(|px| px.checked_mul(pixel_format.channels()))
             .ok_or(Error::InvalidDimensions { width, height })?;
 
-        if rgba.len() != expected {
+        if pixels.len() != expected {
             return Err(Error::InvalidBufferLen {
                 expected,
-                actual: rgba.len(),
+                actual: pixels.len(),
             });
         }
 
         Ok(Self {
             width,
             height,
-            rgba,
+            pixels,
+            pixel_format,
             format: None,
         })
     }
@@ -116,9 +163,14 @@ impl Image {
         self.format
     }
 
-    /// Returns the raw 8-bit RGBA pixels in row-major order.
-    pub fn as_rgba(&self) -> &[u8] {
-        &self.rgba
+    /// Returns `true` if the stored pixel buffer includes an alpha channel.
+    pub const fn has_alpha(&self) -> bool {
+        matches!(self.pixel_format, PixelFormat::Rgba)
+    }
+
+    /// Returns the raw 8-bit RGB or RGBA pixels in row-major order.
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
     }
 
     /// Resizes and encodes the image for `term` according to `opts`.
@@ -137,13 +189,14 @@ impl Image {
             opts.fit(),
         );
 
-        let pixels = self.resized_rgba(target.px_w, target.px_h, opts.filter());
+        let pixels = self.resized_pixels(target.px_w, target.px_h, opts.filter());
 
         match term.protocol() {
             Protocol::Kitty => {
                 let quiet_cursor = opts.area().is_some();
                 let payload = protocol::kitty::encode(
                     &pixels,
+                    self.pixel_format,
                     target.px_w,
                     target.px_h,
                     target.cols,
@@ -155,6 +208,7 @@ impl Image {
             Protocol::Halfblock => {
                 let grid = protocol::halfblock::encode(
                     &pixels,
+                    self.pixel_format,
                     target.px_w,
                     target.px_h,
                     opts.bg(),
@@ -183,9 +237,9 @@ impl Image {
         Ok(encoded.id())
     }
 
-    fn resized_rgba(&self, target_w: u32, target_h: u32, filter: Filter) -> Cow<'_, [u8]> {
+    fn resized_pixels(&self, target_w: u32, target_h: u32, filter: Filter) -> Cow<'_, [u8]> {
         if target_w == self.width && target_h == self.height {
-            return Cow::Borrowed(&self.rgba);
+            return Cow::Borrowed(&self.pixels);
         }
 
         let filter_type = match filter {
@@ -193,11 +247,22 @@ impl Image {
             Filter::Quality => FilterType::Lanczos3,
         };
 
-        // Invariant: `Image` always stores `width * height * RGBA_CHANNELS` bytes.
-        let src = ImageBuffer::<Rgba<u8>, &[u8]>::from_raw(self.width, self.height, &self.rgba)
-            .expect("valid RGBA buffer length");
-        let resized = image::imageops::resize(&src, target_w, target_h, filter_type);
-        Cow::Owned(resized.into_raw())
+        let resized = match self.pixel_format {
+            PixelFormat::Rgb => {
+                let src =
+                    ImageBuffer::<Rgb<u8>, &[u8]>::from_raw(self.width, self.height, &self.pixels)
+                        .expect("valid RGB buffer length");
+                image::imageops::resize(&src, target_w, target_h, filter_type).into_raw()
+            }
+            PixelFormat::Rgba => {
+                let src =
+                    ImageBuffer::<Rgba<u8>, &[u8]>::from_raw(self.width, self.height, &self.pixels)
+                        .expect("valid RGBA buffer length");
+                image::imageops::resize(&src, target_w, target_h, filter_type).into_raw()
+            }
+        };
+
+        Cow::Owned(resized)
     }
 }
 
@@ -275,7 +340,8 @@ fn compute_target(
 
             let mut hb_w = (f64::from(img_w) * phys_scale / f64::from(cell_w))
                 .round()
-                .clamp(f64::from(MIN_PIXEL_DIM), f64::from(max_hb_w)) as u32;
+                .clamp(f64::from(MIN_PIXEL_DIM), f64::from(max_hb_w))
+                as u32;
             let mut hb_h = (f64::from(img_h) * phys_scale * f64::from(px_per_row)
                 / f64::from(cell_h))
             .round()

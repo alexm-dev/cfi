@@ -28,7 +28,7 @@ impl fmt::Display for Error {
             Self::InvalidBufferLen { expected, actual } => {
                 write!(
                     f,
-                    "invalid RGBA buffer length: expected {expected} bytes, got {actual}"
+                    "invalid pixel buffer length: expected {expected} bytes, got {actual}"
                 )
             }
         }

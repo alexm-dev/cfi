@@ -2,7 +2,7 @@
 //! Used as a fallback for other protocols and for custom rendering with other outputs.
 
 use crate::encode::{Cell, CellGrid};
-use crate::image::RGBA_CHANNELS;
+use crate::image::{PixelFormat, RGB_CHANNELS, RGBA_CHANNELS};
 use crate::options::Rgb;
 use crate::terminal::ColorDepth;
 
@@ -17,6 +17,61 @@ const ALPHA_DIVISOR: u16 = 255;
 const DEFAULT_BLEND_BG: Rgb = Rgb::new(0, 0, 0);
 
 pub(crate) fn encode(
+    pixels: &[u8],
+    pixel_format: PixelFormat,
+    width: u32,
+    height: u32,
+    bg: Option<Rgb>,
+    color_depth: ColorDepth,
+) -> CellGrid {
+    match pixel_format {
+        PixelFormat::Rgb => encode_rgb(pixels, width, height, color_depth),
+        PixelFormat::Rgba => encode_rgba(pixels, width, height, bg, color_depth),
+    }
+}
+
+fn encode_rgb(rgb: &[u8], width: u32, height: u32, color_depth: ColorDepth) -> CellGrid {
+    let w = width as usize;
+    let h = height as usize;
+    let cols = width as u16;
+    let rows = height.div_ceil(PIXELS_PER_CELL_ROW as u32) as u16;
+    let row_stride = w * RGB_CHANNELS;
+
+    debug_assert_eq!(rgb.len(), row_stride * h);
+
+    let mut cells = Vec::with_capacity(w * usize::from(rows));
+
+    for cell_row in 0..usize::from(rows) {
+        let top_y = cell_row * PIXELS_PER_CELL_ROW;
+        let bot_y = top_y + 1;
+
+        let (top_pixels, _) =
+            rgb[top_y * row_stride..(top_y + 1) * row_stride].as_chunks::<RGB_CHANNELS>();
+
+        let bot_pixels = if bot_y < h {
+            Some(
+                rgb[bot_y * row_stride..(bot_y + 1) * row_stride]
+                    .as_chunks::<RGB_CHANNELS>()
+                    .0,
+            )
+        } else {
+            None
+        };
+
+        for (x, &[tr, tg, tb]) in top_pixels.iter().enumerate() {
+            let top = Some(Rgb::new(tr, tg, tb));
+            let bot = bot_pixels.map(|row| {
+                let [br, bg, bb] = row[x];
+                Rgb::new(br, bg, bb)
+            });
+            cells.push(Cell::new(UPPER_HALF_BLOCK, top, bot));
+        }
+    }
+
+    CellGrid::new(cols, rows, color_depth, cells)
+}
+
+fn encode_rgba(
     rgba: &[u8],
     width: u32,
     height: u32,
@@ -100,7 +155,7 @@ mod tests {
         let blue = [0, 0, 255, 255];
         let rgba: Vec<u8> = [red, green, blue].into_iter().flatten().collect();
 
-        let grid = encode(&rgba, 1, 3, None, ColorDepth::TrueColor);
+        let grid = encode(&rgba, PixelFormat::Rgba, 1, 3, None, ColorDepth::TrueColor);
         assert_eq!(grid.cols(), 1);
         assert_eq!(grid.rows(), 2);
         assert_eq!(
@@ -123,14 +178,14 @@ mod tests {
         let white = [255, 255, 255, 255];
         let rgba: Vec<u8> = [clear, white].into_iter().flatten().collect();
 
-        let transparent = encode(&rgba, 1, 2, None, ColorDepth::TrueColor);
+        let transparent = encode(&rgba, PixelFormat::Rgba, 1, 2, None, ColorDepth::TrueColor);
         assert_eq!(
             transparent.get(0, 0),
             Some(Cell::new('▄', Some(Rgb::new(255, 255, 255)), None))
         );
 
         let bg = Rgb::new(10, 20, 30);
-        let composited = encode(&rgba, 1, 2, Some(bg), ColorDepth::TrueColor);
+        let composited = encode(&rgba, PixelFormat::Rgba, 1, 2, Some(bg), ColorDepth::TrueColor);
         assert_eq!(
             composited.get(0, 0),
             Some(Cell::new('▀', Some(bg), Some(Rgb::new(255, 255, 255))))

@@ -1,5 +1,6 @@
 //! Kitty graphics protocol encoder
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -8,7 +9,14 @@ use crate::encode::{EscapePayload, ImageId};
 use crate::image::PixelFormat;
 
 const KITTY_RAW_CHUNK_BYTES: usize = 3072;
-const KITTY_CHUNK_HEADER_OVERHEAD: usize = 64;
+const KITTY_CHUNK_HEADER_OVERHEAD: usize = 72;
+const KITTY_ZLIB_PARAM: &str = ",o=z";
+
+#[cfg(feature = "kitty-zlib")]
+const KITTY_COMPRESS_THRESHOLD: usize = 4096;
+#[cfg(feature = "kitty-zlib")]
+const ZLIB_CAPACITY_DIVISOR: usize = 2;
+
 const KITTY_FORMAT_RGB: u8 = 24;
 const KITTY_FORMAT_RGBA: u8 = 32;
 const KITTY_QUIET_ALL: u8 = 2;
@@ -44,11 +52,12 @@ pub(crate) fn encode(
         PixelFormat::Rgb => KITTY_FORMAT_RGB,
         PixelFormat::Rgba => KITTY_FORMAT_RGBA,
     };
-    let total_chunks = pixels.len().div_ceil(KITTY_RAW_CHUNK_BYTES).max(1);
-    let capacity = base64::encoded_len(pixels.len()) + total_chunks * KITTY_CHUNK_HEADER_OVERHEAD;
+    let (data, compressed) = maybe_compress(pixels);
+    let total_chunks = data.len().div_ceil(KITTY_RAW_CHUNK_BYTES).max(1);
+    let capacity = base64::encoded_len(data.len()) + total_chunks * KITTY_CHUNK_HEADER_OVERHEAD;
     let mut out = Vec::with_capacity(capacity);
 
-    for (idx, chunk) in pixels.chunks(KITTY_RAW_CHUNK_BYTES).enumerate() {
+    for (idx, chunk) in data.chunks(KITTY_RAW_CHUNK_BYTES).enumerate() {
         let more = if idx + 1 < total_chunks {
             KITTY_MORE_YES
         } else {
@@ -61,9 +70,10 @@ pub(crate) fn encode(
             } else {
                 ""
             };
+            let comp_param = if compressed { KITTY_ZLIB_PARAM } else { "" };
             let _ = write!(
                 out,
-                "\x1b_Ga=T,f={format_code},s={width},v={height},c={cols},r={rows},i={},q={KITTY_QUIET_ALL}{cursor_param},m={more};",
+                "\x1b_Ga=T,f={format_code},s={width},v={height},c={cols},r={rows},i={},q={KITTY_QUIET_ALL}{cursor_param}{comp_param},m={more};",
                 id.get(),
             );
         } else {
@@ -75,6 +85,32 @@ pub(crate) fn encode(
     }
 
     EscapePayload::new(cols, rows, Some(id), out)
+}
+
+#[cfg(feature = "kitty-zlib")]
+fn maybe_compress(pixels: &[u8]) -> (Cow<'_, [u8]>, bool) {
+    if pixels.len() < KITTY_COMPRESS_THRESHOLD {
+        return (Cow::Borrowed(pixels), false);
+    }
+
+    let mut encoder = flate2::write::ZlibEncoder::new(
+        Vec::with_capacity(pixels.len() / ZLIB_CAPACITY_DIVISOR),
+        flate2::Compression::fast(),
+    );
+
+    if encoder.write_all(pixels).is_ok()
+        && let Ok(compressed) = encoder.finish()
+        && compressed.len() < pixels.len()
+    {
+        return (Cow::Owned(compressed), true);
+    }
+
+    (Cow::Borrowed(pixels), false)
+}
+
+#[cfg(not(feature = "kitty-zlib"))]
+fn maybe_compress(pixels: &[u8]) -> (Cow<'_, [u8]>, bool) {
+    (Cow::Borrowed(pixels), false)
 }
 
 /// Writes the Kitty graphics escape sequence that deletes `id`.
@@ -105,7 +141,14 @@ mod tests {
 
     #[test]
     fn splits_large_payload_into_multiple_chunks() {
-        let rgb = vec![0xABu8; KITTY_RAW_CHUNK_BYTES * 2 + 12];
+        // Pseudo-random incompressible bytes ensure chunk splitting runs even with kitty-zlib enabled.
+        let mut state: u32 = 0x1234_5678;
+        let rgb: Vec<u8> = (0..(KITTY_RAW_CHUNK_BYTES * 2 + 12))
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 24) as u8
+            })
+            .collect();
         let payload = encode(&rgb, PixelFormat::Rgb, 32, 48, 10, 10, false);
         let text = std::str::from_utf8(payload.as_bytes()).unwrap();
 
@@ -116,5 +159,17 @@ mod tests {
         assert!(!chunks[0].contains(",C=1"));
         assert!(chunks[1].starts_with("\x1b_Gm=1;"));
         assert!(chunks[2].starts_with("\x1b_Gm=0;"));
+    }
+
+    #[cfg(feature = "kitty-zlib")]
+    #[test]
+    fn compresses_large_repetitive_payload_with_zlib() {
+        let rgb = vec![0x42u8; KITTY_RAW_CHUNK_BYTES * 4];
+        let payload = encode(&rgb, PixelFormat::Rgb, 64, 64, 8, 4, false);
+        let text = std::str::from_utf8(payload.as_bytes()).unwrap();
+
+        assert!(text.contains(",f=24,"));
+        assert!(text.contains(",o=z,"));
+        assert!(payload.as_bytes().len() < rgb.len());
     }
 }

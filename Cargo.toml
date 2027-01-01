@@ -15,10 +15,11 @@ name = "cfi"
 path = "src/main.rs"
 
 [features]
-default = ["formats-common", "winsize"]
+default = ["formats-common", "winsize", "kitty-zlib"]
 formats-common = ["png", "jpeg", "webp", "gif", "bmp", "ico"]
 formats-all = ["formats-common", "tiff", "qoi"]
 winsize = ["dep:rustix"]
+kitty-zlib = ["dep:flate2"]
 
 png = ["image/png"]
 jpeg = ["image/jpeg"]
@@ -30,6 +31,7 @@ tiff = ["image/tiff"]
 qoi = ["image/qoi"]
 
 [dependencies]
+flate2 = { version = "1.2", default-features = false, features = ["rust_backend"], optional = true }
 image = { version = "0.25.10", default-features = false }
 
 [target.'cfg(unix)'.dependencies]

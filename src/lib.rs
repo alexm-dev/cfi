@@ -5,6 +5,7 @@ mod format;
 mod image;
 mod options;
 mod protocol;
+mod resize;
 mod terminal;
 
 pub use encode::{Cell, CellGrid, EncodedImage, EscapePayload, ImageId};

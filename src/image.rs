@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::format::Format;
 use crate::options::{Filter, FitMode, Options};
 use crate::protocol::{self, halfblock::PIXELS_PER_CELL_ROW};
+use crate::resize;
 use crate::terminal::{MIN_DIMENSION, Protocol, Terminal};
 
 pub(crate) const RGBA_CHANNELS: usize = 4;
@@ -242,23 +243,32 @@ impl Image {
             return Cow::Borrowed(&self.pixels);
         }
 
-        let filter_type = match filter {
-            Filter::Fast => FilterType::Triangle,
-            Filter::Quality => FilterType::Lanczos3,
-        };
-
-        let resized = match self.pixel_format {
-            PixelFormat::Rgb => {
+        let resized = match (filter, self.pixel_format) {
+            (Filter::Fast, PixelFormat::Rgb) => resize::resize::<RGB_CHANNELS>(
+                &self.pixels,
+                self.width,
+                self.height,
+                target_w,
+                target_h,
+            ),
+            (Filter::Fast, PixelFormat::Rgba) => resize::resize::<RGBA_CHANNELS>(
+                &self.pixels,
+                self.width,
+                self.height,
+                target_w,
+                target_h,
+            ),
+            (Filter::Quality, PixelFormat::Rgb) => {
                 let src =
                     ImageBuffer::<Rgb<u8>, &[u8]>::from_raw(self.width, self.height, &self.pixels)
                         .expect("valid RGB buffer length");
-                image::imageops::resize(&src, target_w, target_h, filter_type).into_raw()
+                image::imageops::resize(&src, target_w, target_h, FilterType::Lanczos3).into_raw()
             }
-            PixelFormat::Rgba => {
+            (Filter::Quality, PixelFormat::Rgba) => {
                 let src =
                     ImageBuffer::<Rgba<u8>, &[u8]>::from_raw(self.width, self.height, &self.pixels)
                         .expect("valid RGBA buffer length");
-                image::imageops::resize(&src, target_w, target_h, filter_type).into_raw()
+                image::imageops::resize(&src, target_w, target_h, FilterType::Lanczos3).into_raw()
             }
         };
 

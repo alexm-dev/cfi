@@ -2,6 +2,20 @@
 
 All the changes made to cfi are documented here
 
+## [0.1.1] - 2027-01-01
+
+#### Kitty protocol image deletion fix
+
+### Fixed
+- Kitty `ImageId::clear` now emits `d=i` and `d=I` with `q=2` which now correctly clears the image output.
+
+### Changed
+- Release archives now include the version number (`cfi-<version>-<platform>`).
+
+
+---
+
+
 ## [0.1.0] - 2027-01-01
 
 #### Initial release of `cfi` (cat-for-images), a stateless CLI and Rust library for drawing native pixel images in the terminal.

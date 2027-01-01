@@ -51,6 +51,7 @@ dependencies = [
  "flate2",
  "image",
  "rustix",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

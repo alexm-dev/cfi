@@ -1,0 +1,167 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  lockfile:
+    name: Check lockfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Lockfile is tracked
+        run: git ls-files --error-unmatch Cargo.lock
+      - name: Lockfile matches Cargo.toml
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: lockfile
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux Gnu & Musl
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            platform: linux-x86_64-gnu
+            use_cross: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            platform: linux-aarch64-gnu
+            use_cross: true
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            platform: linux-x86_64-musl
+            use_cross: true
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            platform: linux-aarch64-musl
+            use_cross: true
+          - target: powerpc64le-unknown-linux-gnu
+            os: ubuntu-latest
+            platform: linux-ppc64le-gnu
+            use_cross: true
+
+          # Windows
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            platform: windows-x86_64
+            use_cross: false
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+            platform: windows-aarch64
+            use_cross: false
+
+          # macOS
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            platform: macos-x86_64
+            use_cross: false
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            platform: macos-aarch64
+            use_cross: false
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup update stable --no-self-update
+          rustup target add ${{ matrix.target }}
+
+      - name: Install cross
+        if: ${{ matrix.use_cross }}
+        env:
+          CROSS_VERSION: "v0.2.5"
+          PACKAGE_NAME: "cross-x86_64-unknown-linux-gnu.tar.gz"
+          CROSS_SHA256: "642375d1bcf3bd88272c32ba90e999f3d983050adf45e66bd2d3887e8e838bad"
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+        run: |
+          INSTALL_DIR="$HOME/.local/bin"
+          mkdir -p "$INSTALL_DIR"
+
+          echo "Downloading cross $CROSS_VERSION using gh CLI..."
+          gh release download "$CROSS_VERSION" \
+            --repo cross-rs/cross \
+            --pattern "$PACKAGE_NAME" \
+            -D "$INSTALL_DIR"
+
+          echo "$CROSS_SHA256  $INSTALL_DIR/$PACKAGE_NAME" | sha256sum -c
+          tar -xzf "$INSTALL_DIR/$PACKAGE_NAME" -C "$INSTALL_DIR"
+          echo "$INSTALL_DIR" >> $GITHUB_PATH
+
+      - name: Build
+        id: build_step
+        run: |
+          if [ "${{ matrix.use_cross }}" = "true" ]; then
+            cross build --release --locked --target ${{ matrix.target }}
+          else
+            cargo build --release --locked --target ${{ matrix.target }}
+          fi
+        shell: bash
+
+      - name: Test
+        id: test_step
+        if: matrix.target != 'aarch64-pc-windows-msvc'
+        run: |
+          if [ "${{ matrix.use_cross }}" = "true" ]; then
+            cross test --release --locked --target ${{ matrix.target }}
+          else
+            cargo test --release --locked --target ${{ matrix.target }}
+          fi
+        shell: bash
+
+  clippy:
+    name: Clippy (${{ matrix.os }})
+    needs: lockfile
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup update stable --no-self-update
+          rustup component add clippy
+      - name: Run Clippy
+        run: cargo clippy --locked --all-targets --no-default-features -- -D warnings
+
+  fmt:
+    name: Formatting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup component add rustfmt
+      - name: Check Formatting
+        run: cargo fmt --all -- --check
+
+  audit:
+    name: Audit
+    needs: lockfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cargo-audit
+        run: |
+          rustup update stable --no-self-update
+          cargo install cargo-audit
+
+      - name: Run Audit
+        run: cargo audit --deny warnings

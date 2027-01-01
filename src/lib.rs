@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 mod base64;
 mod encode;
 mod error;

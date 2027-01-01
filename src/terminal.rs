@@ -59,7 +59,8 @@ impl Terminal {
         term
     }
 
-    /// Re-queries terminal cell count and pixel dimensions from the OS (`TIOCGWINSZ` on Unix).
+    /// Re-queries terminal cell count and pixel dimensions from the OS
+    /// (`TIOCGWINSZ` on Unix, Win32 Console API on Windows).
     pub fn refresh_size(&mut self) {
         if let Some(ws) = query_winsize() {
             self.size_cells = (ws.cols, ws.rows);
@@ -217,7 +218,60 @@ fn query_winsize() -> Option<WinSize> {
     })
 }
 
-#[cfg(not(all(unix, feature = "winsize")))]
+#[allow(unsafe_code)]
+#[cfg(all(windows, feature = "winsize"))]
+fn query_winsize() -> Option<WinSize> {
+    use std::mem::zeroed;
+
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Console::{
+        CONSOLE_FONT_INFOEX, CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo,
+        GetCurrentConsoleFontEx, GetStdHandle, STD_OUTPUT_HANDLE,
+    };
+
+    const WIN32_FALSE: i32 = 0;
+    const INCLUSIVE_SPAN: i32 = 1;
+
+    // SAFETY: GetStdHandle is read-only lookup of a process stdout handle
+    let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+        return None;
+    }
+
+    // SAFETY: CONSOLE_SCREEN_BUFFER_INFO is plain C struct filled by the OS sys call.
+    let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { zeroed() };
+    if unsafe { GetConsoleScreenBufferInfo(handle, &mut info) } == WIN32_FALSE {
+        return None;
+    }
+
+    let win = info.srWindow;
+    let cols = u16::try_from(i32::from(win.Right) - i32::from(win.Left) + INCLUSIVE_SPAN).ok()?;
+    let rows = u16::try_from(i32::from(win.Bottom) - i32::from(win.Top) + INCLUSIVE_SPAN).ok()?;
+    if cols == 0 || rows == 0 {
+        return None;
+    }
+
+    // SAFETY: CONSOLE_FONT_INFOEX is a plain C struct with cbSize set to its byte size.
+    let mut font: CONSOLE_FONT_INFOEX = unsafe { zeroed() };
+    font.cbSize = u32::try_from(size_of::<CONSOLE_FONT_INFOEX>()).ok()?;
+    let cell_px = if unsafe { GetCurrentConsoleFontEx(handle, WIN32_FALSE, &mut font) }
+        != WIN32_FALSE
+        && font.dwFontSize.X > 0
+        && font.dwFontSize.Y > 0
+    {
+        Some((font.dwFontSize.X as u16, font.dwFontSize.Y as u16))
+    } else {
+        None
+    };
+
+    Some(WinSize {
+        cols,
+        rows,
+        cell_px,
+    })
+}
+
+#[cfg(not(all(any(unix, windows), feature = "winsize")))]
 fn query_winsize() -> Option<WinSize> {
     None
 }

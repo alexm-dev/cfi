@@ -11,7 +11,10 @@
 </div>
 <div align="center">
 
-A stateless utility and Rust library for drawing images directly in the terminal.
+**A stateless utility and Rust library for drawing images directly in the terminal.**
+
+</div>
+<div align="center">
 
 `cfi` writes **no** temp files, keeps no cache, requires no configuration and spawns **no** external helper binaries or overlay windows.
 

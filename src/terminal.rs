@@ -6,7 +6,7 @@ const DEFAULT_CELL_WIDTH_PX: u16 = 8;
 const DEFAULT_CELL_HEIGHT_PX: u16 = 16;
 const DEFAULT_COLS: u16 = 80;
 const DEFAULT_ROWS: u16 = 24;
-const MIN_DIMENSION: u16 = 1;
+pub(crate) const MIN_DIMENSION: u16 = 1;
 const KONSOLE_KITTY_MIN_VERSION: u32 = 220_400;
 
 const ENV_TMUX: &str = "TMUX";

@@ -10,19 +10,28 @@ pub(crate) const MIN_DIMENSION: u16 = 1;
 // Konsole added Kitty graphics protocol support in 22.04.
 const KONSOLE_KITTY_MIN_VERSION: u32 = 220_400;
 
-const ENV_TMUX: &str = "TMUX";
-const ENV_ZELLIJ: &str = "ZELLIJ";
-const ENV_ZELLIJ_SESSION: &str = "ZELLIJ_SESSION_NAME";
-const ENV_STY: &str = "STY";
-const ENV_KITTY_WINDOW_ID: &str = "KITTY_WINDOW_ID";
-const ENV_GHOSTTY_RESOURCES: &str = "GHOSTTY_RESOURCES_DIR";
-const ENV_WEZTERM_EXEC: &str = "WEZTERM_EXECUTABLE";
 const ENV_KONSOLE_VERSION: &str = "KONSOLE_VERSION";
 const ENV_TERM_PROGRAM: &str = "TERM_PROGRAM";
 const ENV_TERM: &str = "TERM";
+const ENV_LC_TERMINAL: &str = "LC_TERMINAL";
 
+const MUX_RULES: &[(Multiplexer, &[&str])] = &[
+    (Multiplexer::Tmux, &["TMUX"]),
+    (Multiplexer::Zellij, &["ZELLIJ", "ZELLIJ_SESSION_NAME"]),
+    (Multiplexer::Screen, &["STY"]),
+];
+
+const KITTY_ENV_VARS: &[&str] = &[
+    "KITTY_WINDOW_ID",
+    "GHOSTTY_RESOURCES_DIR",
+    "WEZTERM_EXECUTABLE",
+];
 const KITTY_TERM_PROGRAMS: &[&str] = &["WezTerm", "ghostty"];
 const KITTY_TERM_SUBSTRINGS: &[&str] = &["kitty", "ghostty"];
+
+const ITERM2_ENV_VARS: &[&str] = &["ITERM_SESSION_ID"];
+const ITERM2_LC_TERMINALS: &[&str] = &["iTerm2"];
+const ITERM2_TERM_PROGRAMS: &[&str] = &["iTerm.app", "mintty", "rio"];
 
 /// Native pixel graphics protocol supported by a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +39,8 @@ const KITTY_TERM_SUBSTRINGS: &[&str] = &["kitty", "ghostty"];
 pub enum Protocol {
     /// Kitty graphics protocol.
     Kitty,
+    /// iTerm2 inline image protocol (OSC 1337).
+    ITerm2,
 }
 
 /// Terminal multiplexer detected from the environment.
@@ -132,10 +143,9 @@ impl Terminal {
 
     fn detect_from_lookup(get: impl Fn(&str) -> Option<String>) -> Self {
         let mux = detect_mux(&get);
-        let protocol = if mux == Multiplexer::None && supports_kitty(&get) {
-            Some(Protocol::Kitty)
-        } else {
-            None
+        let protocol = match mux {
+            Multiplexer::None => detect_protocol(&get),
+            _ => None,
         };
 
         Self {
@@ -147,75 +157,117 @@ impl Terminal {
     }
 }
 
-fn detect_mux(get: &impl Fn(&str) -> Option<String>) -> Multiplexer {
-    if get(ENV_TMUX).is_some() {
-        Multiplexer::Tmux
-    } else if get(ENV_ZELLIJ).is_some() || get(ENV_ZELLIJ_SESSION).is_some() {
-        Multiplexer::Zellij
-    } else if get(ENV_STY).is_some() {
-        Multiplexer::Screen
-    } else {
-        Multiplexer::None
+fn detect_protocol(get: &impl Fn(&str) -> Option<String>) -> Option<Protocol> {
+    if supports_kitty(get) {
+        return Some(Protocol::Kitty);
     }
+    if supports_iterm2(get) {
+        return Some(Protocol::ITerm2);
+    }
+    None
+}
+
+fn detect_mux(get: &impl Fn(&str) -> Option<String>) -> Multiplexer {
+    MUX_RULES
+        .iter()
+        .find(|&&(_, keys)| any_env_set(get, keys))
+        .map_or(Multiplexer::None, |&(mux, _)| mux)
+}
+
+fn any_env_set(get: &impl Fn(&str) -> Option<String>, keys: &[&str]) -> bool {
+    keys.iter().any(|k| get(k).is_some())
+}
+
+fn env_in(get: &impl Fn(&str) -> Option<String>, key: &str, values: &[&str]) -> bool {
+    get(key).is_some_and(|v| values.iter().any(|&want| v == want))
+}
+
+fn env_contains(get: &impl Fn(&str) -> Option<String>, key: &str, needles: &[&str]) -> bool {
+    get(key).is_some_and(|v| needles.iter().any(|&n| v.contains(n)))
+}
+
+fn konsole_supports_kitty(get: &impl Fn(&str) -> Option<String>) -> bool {
+    get(ENV_KONSOLE_VERSION).is_some_and(|ver| {
+        ver.parse::<u32>()
+            .is_ok_and(|v| v >= KONSOLE_KITTY_MIN_VERSION)
+    })
 }
 
 fn supports_kitty(get: &impl Fn(&str) -> Option<String>) -> bool {
-    if get(ENV_KITTY_WINDOW_ID).is_some()
-        || get(ENV_GHOSTTY_RESOURCES).is_some()
-        || get(ENV_WEZTERM_EXEC).is_some()
-    {
-        return true;
-    }
-
-    if let Some(ver) = get(ENV_KONSOLE_VERSION)
-        && ver
-            .parse::<u32>()
-            .is_ok_and(|v| v >= KONSOLE_KITTY_MIN_VERSION)
-    {
-        return true;
-    }
-
-    if let Some(prog) = get(ENV_TERM_PROGRAM)
-        && KITTY_TERM_PROGRAMS.iter().any(|&p| prog == p)
-    {
-        return true;
-    }
-
-    if let Some(term) = get(ENV_TERM)
-        && KITTY_TERM_SUBSTRINGS.iter().any(|&s| term.contains(s))
-    {
-        return true;
-    }
-
-    false
+    any_env_set(get, KITTY_ENV_VARS)
+        || env_in(get, ENV_TERM_PROGRAM, KITTY_TERM_PROGRAMS)
+        || env_contains(get, ENV_TERM, KITTY_TERM_SUBSTRINGS)
+        || konsole_supports_kitty(get)
 }
 
+fn supports_iterm2(get: &impl Fn(&str) -> Option<String>) -> bool {
+    any_env_set(get, ITERM2_ENV_VARS)
+        || env_in(get, ENV_LC_TERMINAL, ITERM2_LC_TERMINALS)
+        || env_in(get, ENV_TERM_PROGRAM, ITERM2_TERM_PROGRAMS)
+}
+
+#[derive(Debug, PartialEq, Eq)]
 struct WinSize {
     cols: u16,
     rows: u16,
     cell_px: Option<(u16, u16)>,
 }
 
-#[cfg(all(unix, feature = "winsize"))]
-fn query_winsize() -> Option<WinSize> {
-    let ws = rustix::termios::tcgetwinsize(std::io::stdout()).ok()?;
-    if ws.ws_col == 0 || ws.ws_row == 0 {
+#[cfg(any(test, all(unix, feature = "winsize")))]
+fn winsize_from_unix(cols: u16, rows: u16, xpixel: u16, ypixel: u16) -> Option<WinSize> {
+    if cols == 0 || rows == 0 {
         return None;
     }
 
-    let cell_px = if ws.ws_xpixel > 0 && ws.ws_ypixel > 0 {
-        let w = (ws.ws_xpixel / ws.ws_col).max(MIN_DIMENSION);
-        let h = (ws.ws_ypixel / ws.ws_row).max(MIN_DIMENSION);
+    let cell_px = if xpixel > 0 && ypixel > 0 {
+        let w = (xpixel / cols).max(MIN_DIMENSION);
+        let h = (ypixel / rows).max(MIN_DIMENSION);
         Some((w, h))
     } else {
         None
     };
 
     Some(WinSize {
-        cols: ws.ws_col,
-        rows: ws.ws_row,
+        cols,
+        rows,
         cell_px,
     })
+}
+
+#[cfg(any(test, all(windows, feature = "winsize")))]
+fn winsize_from_win32(
+    left: i16,
+    top: i16,
+    right: i16,
+    bottom: i16,
+    font_x: i16,
+    font_y: i16,
+) -> Option<WinSize> {
+    const INCLUSIVE_SPAN: i32 = 1;
+
+    let cols = u16::try_from(i32::from(right) - i32::from(left) + INCLUSIVE_SPAN).ok()?;
+    let rows = u16::try_from(i32::from(bottom) - i32::from(top) + INCLUSIVE_SPAN).ok()?;
+    if cols == 0 || rows == 0 {
+        return None;
+    }
+
+    let cell_px = if font_x > 0 && font_y > 0 {
+        Some((font_x as u16, font_y as u16))
+    } else {
+        None
+    };
+
+    Some(WinSize {
+        cols,
+        rows,
+        cell_px,
+    })
+}
+
+#[cfg(all(unix, feature = "winsize"))]
+fn query_winsize() -> Option<WinSize> {
+    let ws = rustix::termios::tcgetwinsize(std::io::stdout()).ok()?;
+    winsize_from_unix(ws.ws_col, ws.ws_row, ws.ws_xpixel, ws.ws_ypixel)
 }
 
 #[allow(unsafe_code)]
@@ -230,7 +282,6 @@ fn query_winsize() -> Option<WinSize> {
     };
 
     const WIN32_FALSE: i32 = 0;
-    const INCLUSIVE_SPAN: i32 = 1;
 
     // SAFETY: GetStdHandle is read-only lookup of a process stdout handle
     let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
@@ -244,31 +295,18 @@ fn query_winsize() -> Option<WinSize> {
         return None;
     }
 
-    let win = info.srWindow;
-    let cols = u16::try_from(i32::from(win.Right) - i32::from(win.Left) + INCLUSIVE_SPAN).ok()?;
-    let rows = u16::try_from(i32::from(win.Bottom) - i32::from(win.Top) + INCLUSIVE_SPAN).ok()?;
-    if cols == 0 || rows == 0 {
-        return None;
-    }
-
     // SAFETY: CONSOLE_FONT_INFOEX is a plain C struct with cbSize set to its byte size.
     let mut font: CONSOLE_FONT_INFOEX = unsafe { zeroed() };
     font.cbSize = u32::try_from(size_of::<CONSOLE_FONT_INFOEX>()).ok()?;
-    let cell_px = if unsafe { GetCurrentConsoleFontEx(handle, WIN32_FALSE, &mut font) }
-        != WIN32_FALSE
-        && font.dwFontSize.X > 0
-        && font.dwFontSize.Y > 0
-    {
-        Some((font.dwFontSize.X as u16, font.dwFontSize.Y as u16))
-    } else {
-        None
-    };
+    let (font_x, font_y) =
+        if unsafe { GetCurrentConsoleFontEx(handle, WIN32_FALSE, &mut font) } != WIN32_FALSE {
+            (font.dwFontSize.X, font.dwFontSize.Y)
+        } else {
+            (0, 0)
+        };
 
-    Some(WinSize {
-        cols,
-        rows,
-        cell_px,
-    })
+    let win = info.srWindow;
+    winsize_from_win32(win.Left, win.Top, win.Right, win.Bottom, font_x, font_y)
 }
 
 #[cfg(not(all(any(unix, windows), feature = "winsize")))]
@@ -310,6 +348,30 @@ mod tests {
     }
 
     #[test]
+    fn detects_iterm2_and_prefers_kitty_for_wezterm() {
+        assert_eq!(
+            detect(&[("ITERM_SESSION_ID", "w0t0p0:1234")]).protocol(),
+            Some(Protocol::ITerm2)
+        );
+        assert_eq!(
+            detect(&[("LC_TERMINAL", "iTerm2")]).protocol(),
+            Some(Protocol::ITerm2)
+        );
+        assert_eq!(
+            detect(&[("TERM_PROGRAM", "mintty")]).protocol(),
+            Some(Protocol::ITerm2)
+        );
+        assert_eq!(
+            detect(&[("TERM_PROGRAM", "rio")]).protocol(),
+            Some(Protocol::ITerm2)
+        );
+        assert_eq!(
+            detect(&[("TERM_PROGRAM", "WezTerm"), ("LC_TERMINAL", "iTerm2")]).protocol(),
+            Some(Protocol::Kitty)
+        );
+    }
+
+    #[test]
     fn multiplexer_overrides_inherited_terminal_vars() {
         let term = detect(&[("KITTY_WINDOW_ID", "1"), ("TMUX", "/tmp/tmux-1000/default")]);
         assert_eq!(term.multiplexer(), Multiplexer::Tmux);
@@ -319,5 +381,91 @@ mod tests {
         let alacritty = detect(&[("TERM", "alacritty")]);
         assert_eq!(alacritty.multiplexer(), Multiplexer::None);
         assert_eq!(alacritty.protocol(), None);
+    }
+
+    #[test]
+    fn unix_winsize_conversion() {
+        assert_eq!(
+            winsize_from_unix(120, 40, 960, 640),
+            Some(WinSize {
+                cols: 120,
+                rows: 40,
+                cell_px: Some((8, 16)),
+            })
+        );
+        assert_eq!(
+            winsize_from_unix(80, 24, 0, 0),
+            Some(WinSize {
+                cols: 80,
+                rows: 24,
+                cell_px: None,
+            })
+        );
+        assert_eq!(
+            winsize_from_unix(100, 50, 10, 10),
+            Some(WinSize {
+                cols: 100,
+                rows: 50,
+                cell_px: Some((MIN_DIMENSION, MIN_DIMENSION)),
+            })
+        );
+        assert_eq!(winsize_from_unix(0, 24, 800, 600), None);
+        assert_eq!(winsize_from_unix(80, 0, 800, 600), None);
+    }
+
+    #[test]
+    fn windows_winsize_conversion() {
+        assert_eq!(
+            winsize_from_win32(0, 0, 119, 39, 9, 18),
+            Some(WinSize {
+                cols: 120,
+                rows: 40,
+                cell_px: Some((9, 18)),
+            })
+        );
+        assert_eq!(
+            winsize_from_win32(0, 50, 79, 73, 0, 0),
+            Some(WinSize {
+                cols: 80,
+                rows: 24,
+                cell_px: None,
+            })
+        );
+        assert_eq!(winsize_from_win32(10, 0, 5, 20, 8, 16), None);
+        assert_eq!(winsize_from_win32(0, 20, 79, 10, 8, 16), None);
+    }
+
+    #[cfg(all(unix, feature = "winsize"))]
+    #[test]
+    fn unix_query_winsize_returns_valid_bounds_or_none() {
+        if let Some(ws) = query_winsize() {
+            assert!(ws.cols >= MIN_DIMENSION);
+            assert!(ws.rows >= MIN_DIMENSION);
+            if let Some((w, h)) = ws.cell_px {
+                assert!(w >= MIN_DIMENSION);
+                assert!(h >= MIN_DIMENSION);
+            }
+        }
+
+        let term = Terminal::from_env();
+        assert!(term.size_cells().0 >= MIN_DIMENSION);
+        assert!(term.size_cells().1 >= MIN_DIMENSION);
+    }
+
+    #[cfg(all(windows, feature = "winsize"))]
+    #[test]
+    fn windows_query_winsize_returns_valid_bounds_or_none() {
+        if let Some(ws) = query_winsize() {
+            assert!(ws.cols >= MIN_DIMENSION);
+            assert!(ws.rows >= MIN_DIMENSION);
+            if let Some((w, h)) = ws.cell_px {
+                assert!(w >= MIN_DIMENSION);
+                assert!(h >= MIN_DIMENSION);
+            }
+        }
+
+        let term = Terminal::from_env();
+        assert!(term.size_cells().0 >= MIN_DIMENSION);
+        assert!(term.size_cells().1 >= MIN_DIMENSION);
     }
 }

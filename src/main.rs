@@ -16,13 +16,13 @@ const USAGE: &str = "\
 usage: cfi [OPTIONS] <IMAGE>
 
 Options:
-  -p, --protocol <kitty>    Override detected terminal protocol
-  -c, --cols <N>            Maximum width in terminal cells
-  -r, --rows <N>            Maximum height in terminal cells
-      --fit <contain|exact> Scaling mode (default: contain)
-      --fast                Use fast resampling filter
-  -h, --help                Print help
-  -V, --version             Print version";
+  -p, --protocol <kitty|iterm2>     Override detected terminal protocol
+  -c, --cols <N>                    Maximum width in terminal cells
+  -r, --rows <N>                    Maximum height in terminal cells
+      --fit <contain|exact>         Scaling mode (default: contain)
+      --fast                        Use fast resampling filter
+  -h, --help                        Print help
+  -V, --version                     Print version";
 
 struct Cli {
     path: PathBuf,
@@ -91,20 +91,20 @@ fn parse_args() -> Result<Option<Cli>, String> {
 }
 
 fn parse_protocol(s: &str) -> Result<Protocol, String> {
-    if s.eq_ignore_ascii_case("kitty") {
-        Ok(Protocol::Kitty)
-    } else {
-        Err(format!("unsupported protocol: {s} (expected kitty)"))
+    match s.to_ascii_lowercase().as_str() {
+        "kitty" => Ok(Protocol::Kitty),
+        "iterm2" => Ok(Protocol::ITerm2),
+        _ => Err(format!(
+            "unsupported protocol: {s} (expected kitty or iterm2)"
+        )),
     }
 }
 
 fn parse_fit(s: &str) -> Result<FitMode, String> {
-    if s.eq_ignore_ascii_case("contain") {
-        Ok(FitMode::Contain)
-    } else if s.eq_ignore_ascii_case("exact") {
-        Ok(FitMode::Exact)
-    } else {
-        Err(format!("invalid fit mode: {s} (expected contain or exact)"))
+    match s.to_ascii_lowercase().as_str() {
+        "contain" => Ok(FitMode::Contain),
+        "exact" => Ok(FitMode::Exact),
+        _ => Err(format!("invalid fit mode: {s} (expected contain or exact)")),
     }
 }
 

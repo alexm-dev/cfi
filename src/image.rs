@@ -208,6 +208,15 @@ impl Image {
                     quiet_cursor,
                 ))
             }
+            Protocol::ITerm2 => protocol::iterm2::encode(
+                &pixels,
+                self.pixel_format,
+                target.px_w,
+                target.px_h,
+                target.cols,
+                target.rows,
+                opts.fit(),
+            ),
         }
     }
 

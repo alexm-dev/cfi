@@ -3,7 +3,7 @@
 [![Build](https://img.shields.io/github/actions/workflow/status/alexm-dev/cfi/rust.yml?style=flat-square&logo=github&label=Build)](https://github.com/alexm-dev/cfi/actions/workflows/rust.yml)
 [![Latest Release](https://img.shields.io/github/v/release/alexm-dev/cfi?style=flat-square&color=8839ef&label=Release)](https://github.com/alexm-dev/cfi/releases)
 [![Crates.io](https://img.shields.io/crates/v/cfi?style=flat-square&color=e67e22&logo=rust)](https://crates.io/crates/cfi)
-[![Language](https://img.shields.io/github/languages/top/cfi/cfi?style=flat-square&logo=rust&color=%23e67e22&label=Rust)](https://github.com/alexm-dev/cfi)
+[![Language](https://img.shields.io/github/languages/top/alexm-dev/cfi?style=flat-square&logo=rust&color=%23e67e22&label=Rust)](https://github.com/alexm-dev/cfi)
 [![License](https://img.shields.io/badge/License-MIT%20or%20Apache%202.0-blue?style=flat-square)](#license)
 
 A stateless utility and Rust library for drawing images directly in the terminal.

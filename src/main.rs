@@ -16,13 +16,13 @@ const USAGE: &str = "\
 usage: cfi [OPTIONS] <IMAGE>
 
 Options:
-  -p, --protocol <kitty|halfblock>  Override detected terminal protocol
-  -c, --cols <N>                    Maximum width in terminal cells
-  -r, --rows <N>                    Maximum height in terminal cells
-      --fit <contain|exact>         Scaling mode (default: contain)
-      --fast                        Use fast resampling filter
-  -h, --help                        Print help
-  -V, --version                     Print version";
+  -p, --protocol <kitty>    Override detected terminal protocol
+  -c, --cols <N>            Maximum width in terminal cells
+  -r, --rows <N>            Maximum height in terminal cells
+      --fit <contain|exact> Scaling mode (default: contain)
+      --fast                Use fast resampling filter
+  -h, --help                Print help
+  -V, --version             Print version";
 
 struct Cli {
     path: PathBuf,
@@ -93,12 +93,8 @@ fn parse_args() -> Result<Option<Cli>, String> {
 fn parse_protocol(s: &str) -> Result<Protocol, String> {
     if s.eq_ignore_ascii_case("kitty") {
         Ok(Protocol::Kitty)
-    } else if s.eq_ignore_ascii_case("halfblock") {
-        Ok(Protocol::Halfblock)
     } else {
-        Err(format!(
-            "unsupported protocol: {s} (expected kitty or halfblock)"
-        ))
+        Err(format!("unsupported protocol: {s} (expected kitty)"))
     }
 }
 
@@ -137,11 +133,8 @@ fn run(cli: Cli) -> cfi::Result<()> {
     let img = Image::open(&cli.path)?;
     let stdout = io::stdout();
     let mut out = stdout.lock();
-    let id = img.draw(&term, &opts, &mut out)?;
-
-    if id.is_some() {
-        out.write_all(NEWLINE)?;
-    }
+    img.draw(&term, &opts, &mut out)?;
+    out.write_all(NEWLINE)?;
     out.flush()?;
     Ok(())
 }

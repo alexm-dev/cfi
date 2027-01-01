@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::base64;
-use crate::encode::{EscapePayload, ImageId};
+use crate::encode::{EncodedImage, ImageId};
 use crate::image::PixelFormat;
 
 const KITTY_RAW_CHUNK_BYTES: usize = 3072;
@@ -46,7 +46,7 @@ pub(crate) fn encode(
     cols: u16,
     rows: u16,
     quiet_cursor: bool,
-) -> EscapePayload {
+) -> EncodedImage {
     let id = next_image_id();
     let format_code = match pixel_format {
         PixelFormat::Rgb => KITTY_FORMAT_RGB,
@@ -84,7 +84,7 @@ pub(crate) fn encode(
         out.extend_from_slice(KITTY_APC_END);
     }
 
-    EscapePayload::new(cols, rows, Some(id), out)
+    EncodedImage::new(cols, rows, Some(id), out)
 }
 
 #[cfg(feature = "kitty-zlib")]

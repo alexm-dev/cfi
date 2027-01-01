@@ -12,7 +12,7 @@ use crate::encode::{EncodedImage, ImageId};
 use crate::error::{Error, Result};
 use crate::format::Format;
 use crate::options::{Filter, FitMode, Options};
-use crate::protocol::{self, halfblock::PIXELS_PER_CELL_ROW};
+use crate::protocol;
 use crate::resize;
 use crate::terminal::{MIN_DIMENSION, Protocol, Terminal};
 
@@ -66,6 +66,8 @@ impl Image {
     }
 
     /// Decodes an image from an in-memory byte slice.
+    ///
+    /// Preserves 3-channel RGB for opaque images to avoid redundant alpha overhead.
     ///
     /// # Errors
     /// Returns [`Error::UnsupportedFormat`] if the format is disabled or unrecognized,
@@ -177,8 +179,10 @@ impl Image {
     /// Resizes and encodes the image for `term` according to `opts`.
     ///
     /// # Errors
-    /// Returns [`Error::InvalidDimensions`] if the target cell area is empty.
+    /// Returns [`Error::UnsupportedTerminal`] if `term` has no active pixel protocol,
+    /// or [`Error::InvalidDimensions`] if the target cell area is empty.
     pub fn encode(&self, term: &Terminal, opts: &Options) -> Result<EncodedImage> {
+        let protocol = term.protocol().ok_or(Error::UnsupportedTerminal)?;
         let (max_cols, max_rows) = resolve_bounds(term, opts)?;
         let target = compute_target(
             self.width,
@@ -186,16 +190,15 @@ impl Image {
             max_cols,
             max_rows,
             term.cell_px(),
-            term.protocol(),
             opts.fit(),
         );
 
         let pixels = self.resized_pixels(target.px_w, target.px_h, opts.filter());
 
-        match term.protocol() {
+        match protocol {
             Protocol::Kitty => {
                 let quiet_cursor = opts.area().is_some();
-                let payload = protocol::kitty::encode(
+                Ok(protocol::kitty::encode(
                     &pixels,
                     self.pixel_format,
                     target.px_w,
@@ -203,19 +206,7 @@ impl Image {
                     target.cols,
                     target.rows,
                     quiet_cursor,
-                );
-                Ok(EncodedImage::Escape(payload))
-            }
-            Protocol::Halfblock => {
-                let grid = protocol::halfblock::encode(
-                    &pixels,
-                    self.pixel_format,
-                    target.px_w,
-                    target.px_h,
-                    opts.bg(),
-                    term.color_depth(),
-                );
-                Ok(EncodedImage::Cells(grid))
+                ))
             }
         }
     }
@@ -223,7 +214,7 @@ impl Image {
     /// Encodes and writes the image to `out`, returning its [`ImageId`] if applicable.
     ///
     /// # Errors
-    /// Returns [`Error::InvalidDimensions`] if the target area is empty or [`Error::Io`] on write failure.
+    /// Returns [`Error::UnsupportedTerminal`], [`Error::InvalidDimensions`], or [`Error::Io`].
     pub fn draw(
         &self,
         term: &Terminal,
@@ -301,23 +292,21 @@ fn compute_target(
     max_cols: u16,
     max_rows: u16,
     cell_px: (u16, u16),
-    protocol: Protocol,
     fit: FitMode,
 ) -> TargetSize {
     let cell_w = u32::from(cell_px.0.max(MIN_DIMENSION));
     let cell_h = u32::from(cell_px.1.max(MIN_DIMENSION));
     let box_px_w = u32::from(max_cols) * cell_w;
     let box_px_h = u32::from(max_rows) * cell_h;
-    let px_per_row = PIXELS_PER_CELL_ROW as u32;
 
-    match (protocol, fit) {
-        (Protocol::Kitty, FitMode::Exact) => TargetSize {
+    match fit {
+        FitMode::Exact => TargetSize {
             px_w: box_px_w,
             px_h: box_px_h,
             cols: max_cols,
             rows: max_rows,
         },
-        (Protocol::Kitty, FitMode::Contain) => {
+        FitMode::Contain => {
             let scale = (f64::from(box_px_w) / f64::from(img_w))
                 .min(f64::from(box_px_h) / f64::from(img_h))
                 .min(NO_UPSCALE_LIMIT);
@@ -336,48 +325,6 @@ fn compute_target(
                 rows: rows.max(MIN_DIMENSION),
             }
         }
-        (Protocol::Halfblock, FitMode::Exact) => TargetSize {
-            px_w: u32::from(max_cols),
-            px_h: u32::from(max_rows) * px_per_row,
-            cols: max_cols,
-            rows: max_rows,
-        },
-        (Protocol::Halfblock, FitMode::Contain) => {
-            let max_hb_w = u32::from(max_cols);
-            let max_hb_h = u32::from(max_rows) * px_per_row;
-            let phys_scale = (f64::from(box_px_w) / f64::from(img_w))
-                .min(f64::from(box_px_h) / f64::from(img_h));
-
-            let mut hb_w = (f64::from(img_w) * phys_scale / f64::from(cell_w))
-                .round()
-                .clamp(f64::from(MIN_PIXEL_DIM), f64::from(max_hb_w))
-                as u32;
-            let mut hb_h = (f64::from(img_h) * phys_scale * f64::from(px_per_row)
-                / f64::from(cell_h))
-            .round()
-            .clamp(f64::from(MIN_PIXEL_DIM), f64::from(max_hb_h)) as u32;
-
-            // Avoid upscaling tiny images beyond their native pixel dimensions.
-            if hb_w > img_w || hb_h > img_h {
-                let down =
-                    (f64::from(img_w) / f64::from(hb_w)).min(f64::from(img_h) / f64::from(hb_h));
-                hb_w = (f64::from(hb_w) * down)
-                    .round()
-                    .max(f64::from(MIN_PIXEL_DIM)) as u32;
-                hb_h = (f64::from(hb_h) * down)
-                    .round()
-                    .max(f64::from(MIN_PIXEL_DIM)) as u32;
-            }
-
-            let cols = hb_w as u16;
-            let rows = hb_h.div_ceil(px_per_row) as u16;
-            TargetSize {
-                px_w: hb_w,
-                px_h: hb_h,
-                cols: cols.max(MIN_DIMENSION),
-                rows: rows.max(MIN_DIMENSION),
-            }
-        }
     }
 }
 
@@ -387,7 +334,7 @@ mod tests {
     use crate::options::Rect;
 
     #[test]
-    fn validates_from_rgba_inputs() {
+    fn validates_from_rgb_and_from_rgba_inputs() {
         assert!(matches!(
             Image::from_rgba(0, 10, vec![]),
             Err(Error::InvalidDimensions {
@@ -403,64 +350,43 @@ mod tests {
             })
         ));
 
-        let img = Image::from_rgba(2, 2, vec![255; 16]).unwrap();
-        assert_eq!(img.width(), 2);
-        assert_eq!(img.height(), 2);
-        assert_eq!(img.format(), None);
+        let rgb = Image::from_rgb(2, 2, vec![100; 12]).unwrap();
+        assert!(!rgb.has_alpha());
+        assert_eq!(rgb.pixels().len(), 12);
+
+        let rgba = Image::from_rgba(2, 2, vec![255; 16]).unwrap();
+        assert!(rgba.has_alpha());
+        assert_eq!(rgba.width(), 2);
+        assert_eq!(rgba.height(), 2);
+        assert_eq!(rgba.format(), None);
     }
 
     #[test]
     fn fits_aspect_ratio_without_upscaling() {
-        let kitty_landscape = compute_target(
-            1200,
-            600,
-            80,
-            24,
-            (8, 16),
-            Protocol::Kitty,
-            FitMode::Contain,
-        );
-        assert_eq!((kitty_landscape.px_w, kitty_landscape.px_h), (640, 320));
-        assert_eq!((kitty_landscape.cols, kitty_landscape.rows), (80, 20));
+        let landscape = compute_target(1200, 600, 80, 24, (8, 16), FitMode::Contain);
+        assert_eq!((landscape.px_w, landscape.px_h), (640, 320));
+        assert_eq!((landscape.cols, landscape.rows), (80, 20));
 
-        let kitty_icon = compute_target(64, 64, 80, 24, (8, 16), Protocol::Kitty, FitMode::Contain);
-        assert_eq!((kitty_icon.px_w, kitty_icon.px_h), (64, 64));
-        assert_eq!((kitty_icon.cols, kitty_icon.rows), (8, 4));
-
-        let hb_portrait = compute_target(
-            500,
-            1000,
-            80,
-            24,
-            (8, 16),
-            Protocol::Halfblock,
-            FitMode::Contain,
-        );
-        assert_eq!((hb_portrait.px_w, hb_portrait.px_h), (24, 48));
-        assert_eq!((hb_portrait.cols, hb_portrait.rows), (24, 24));
+        let icon = compute_target(64, 64, 80, 24, (8, 16), FitMode::Contain);
+        assert_eq!((icon.px_w, icon.px_h), (64, 64));
+        assert_eq!((icon.cols, icon.rows), (8, 4));
     }
 
     #[test]
-    fn encodes_both_protocols_and_rejects_empty_rect() {
-        let img = Image::from_rgba(4, 4, vec![200; 4 * 4 * 4]).unwrap();
+    fn encodes_kitty_and_rejects_empty_rect() {
+        let img = Image::from_rgb(4, 4, vec![200; 4 * 4 * 3]).unwrap();
+        let term = Terminal::from_env()
+            .with_protocol(Protocol::Kitty)
+            .with_cell_px(8, 16);
 
         let empty_opts = Options::new().with_area(Rect::new(0, 0, 0, 10));
-        let term_hb = Terminal::from_env()
-            .with_protocol(Protocol::Halfblock)
-            .with_cell_px(8, 16);
         assert!(matches!(
-            img.encode(&term_hb, &empty_opts),
+            img.encode(&term, &empty_opts),
             Err(Error::InvalidDimensions { .. })
         ));
 
         let opts = Options::new().with_area(Rect::new(2, 3, 20, 10));
-        let encoded_hb = img.encode(&term_hb, &opts).unwrap();
-        assert!(matches!(encoded_hb, EncodedImage::Cells(_)));
-        assert_eq!((encoded_hb.cols(), encoded_hb.rows()), (4, 2));
-
-        let term_kitty = term_hb.with_protocol(Protocol::Kitty);
-        let encoded_kitty = img.encode(&term_kitty, &opts).unwrap();
-        assert!(matches!(encoded_kitty, EncodedImage::Escape(_)));
-        assert!(encoded_kitty.id().is_some());
+        let encoded = img.encode(&term, &opts).unwrap();
+        assert!(encoded.id().is_some());
     }
 }

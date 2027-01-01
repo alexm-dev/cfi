@@ -12,6 +12,7 @@ pub enum Error {
     Io(io::Error),
     Decode(String),
     UnsupportedFormat,
+    UnsupportedTerminal,
     InvalidDimensions { width: u32, height: u32 },
     InvalidBufferLen { expected: usize, actual: usize },
 }
@@ -22,6 +23,9 @@ impl fmt::Display for Error {
             Self::Io(e) => write!(f, "I/O error: {e}"),
             Self::Decode(msg) => write!(f, "decode error: {msg}"),
             Self::UnsupportedFormat => f.write_str("unsupported image format"),
+            Self::UnsupportedTerminal => {
+                f.write_str("terminal does not support any pixel graphics protocol")
+            }
             Self::InvalidDimensions { width, height } => {
                 write!(f, "invalid image dimensions: {width}x{height}")
             }

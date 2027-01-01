@@ -1,4 +1,4 @@
-//! Terminal capability and geometry detection
+//! Terminal capability and geometry detection from environment variables and OS window size.
 
 use std::env;
 
@@ -7,6 +7,7 @@ const DEFAULT_CELL_HEIGHT_PX: u16 = 16;
 const DEFAULT_COLS: u16 = 80;
 const DEFAULT_ROWS: u16 = 24;
 pub(crate) const MIN_DIMENSION: u16 = 1;
+// Konsole added Kitty graphics protocol support in 22.04.
 const KONSOLE_KITTY_MIN_VERSION: u32 = 220_400;
 
 const ENV_TMUX: &str = "TMUX";
@@ -19,40 +20,16 @@ const ENV_WEZTERM_EXEC: &str = "WEZTERM_EXECUTABLE";
 const ENV_KONSOLE_VERSION: &str = "KONSOLE_VERSION";
 const ENV_TERM_PROGRAM: &str = "TERM_PROGRAM";
 const ENV_TERM: &str = "TERM";
-const ENV_COLORTERM: &str = "COLORTERM";
-const ENV_WT_SESSION: &str = "WT_SESSION";
 
-const TRUECOLOR_VALUES: &[&str] = &["truecolor", "24bit"];
 const KITTY_TERM_PROGRAMS: &[&str] = &["WezTerm", "ghostty"];
 const KITTY_TERM_SUBSTRINGS: &[&str] = &["kitty", "ghostty"];
-const TRUECOLOR_TERM_PROGRAMS: &[&str] = &[
-    "WezTerm",
-    "ghostty",
-    "iTerm.app",
-    "vscode",
-    "Alacritty",
-    "contour",
-];
 
-const TRUECOLOR_TERM_SUBSTRINGS: &[&str] =
-    &["kitty", "ghostty", "alacritty", "foot", "wezterm", "direct"];
-
-/// Terminal graphics protol used for rendering
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Protocol {
-    Kitty,
-    /// Unicode half-block characters with ANSI foreground/background colors.
-    Halfblock,
-}
-
-/// Color capability used by cell-based protocols.
+/// Native pixel graphics protocol supported by a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum ColorDepth {
-    /// 24-bit RGB SGR sequences.
-    TrueColor,
-    /// 256-color indexed SGR sequences.
-    Ansi256,
+pub enum Protocol {
+    /// Kitty graphics protocol.
+    Kitty,
 }
 
 /// Terminal multiplexer detected from the environment.
@@ -65,42 +42,40 @@ pub enum Multiplexer {
     Screen,
 }
 
+/// Detected terminal capabilities and cell geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Terminal {
-    protocol: Protocol,
-    color_depth: ColorDepth,
+    protocol: Option<Protocol>,
     mux: Multiplexer,
     size_cells: (u16, u16),
     cell_px: (u16, u16),
 }
 
 impl Terminal {
+    /// Detects terminal capabilities from environment variables and OS window size.
     pub fn from_env() -> Self {
         let mut term = Self::detect_from_lookup(|key| env::var(key).ok());
         term.refresh_size();
         term
     }
 
+    /// Re-queries terminal cell count and pixel dimensions from the OS (`TIOCGWINSZ` on Unix).
     pub fn refresh_size(&mut self) {
         if let Some(ws) = query_winsize() {
             self.size_cells = (ws.cols, ws.rows);
-
             if let Some(px) = ws.cell_px {
                 self.cell_px = px;
             }
         }
     }
 
+    /// Overrides the active rendering protocol.
     pub const fn with_protocol(mut self, protocol: Protocol) -> Self {
-        self.protocol = protocol;
+        self.protocol = Some(protocol);
         self
     }
 
-    pub const fn with_color_depth(mut self, color_depth: ColorDepth) -> Self {
-        self.color_depth = color_depth;
-        self
-    }
-
+    /// Overrides cell pixel dimensions `(width, height)`, clamped to at least 1×1.
     pub const fn with_cell_px(mut self, width: u16, height: u16) -> Self {
         let w = if width < MIN_DIMENSION {
             MIN_DIMENSION
@@ -116,12 +91,30 @@ impl Terminal {
         self
     }
 
-    pub const fn protocol(&self) -> Protocol {
+    /// Overrides terminal dimensions in cells `(cols, rows)`, clamped to at least 1×1.
+    pub const fn with_size_cells(mut self, cols: u16, rows: u16) -> Self {
+        let c = if cols < MIN_DIMENSION {
+            MIN_DIMENSION
+        } else {
+            cols
+        };
+        let r = if rows < MIN_DIMENSION {
+            MIN_DIMENSION
+        } else {
+            rows
+        };
+        self.size_cells = (c, r);
+        self
+    }
+
+    /// Returns the detected or overridden pixel graphics protocol, if any.
+    pub const fn protocol(&self) -> Option<Protocol> {
         self.protocol
     }
 
-    pub const fn color_depth(&self) -> ColorDepth {
-        self.color_depth
+    /// Returns `true` if a native pixel graphics protocol is available.
+    pub const fn is_supported(&self) -> bool {
+        self.protocol.is_some()
     }
 
     pub const fn multiplexer(&self) -> Multiplexer {
@@ -139,16 +132,13 @@ impl Terminal {
     fn detect_from_lookup(get: impl Fn(&str) -> Option<String>) -> Self {
         let mux = detect_mux(&get);
         let protocol = if mux == Multiplexer::None && supports_kitty(&get) {
-            Protocol::Kitty
+            Some(Protocol::Kitty)
         } else {
-            Protocol::Halfblock
+            None
         };
-
-        let color_depth = detect_color_depth(&get, protocol);
 
         Self {
             protocol,
-            color_depth,
             mux,
             size_cells: (DEFAULT_COLS, DEFAULT_ROWS),
             cell_px: (DEFAULT_CELL_WIDTH_PX, DEFAULT_CELL_HEIGHT_PX),
@@ -199,32 +189,6 @@ fn supports_kitty(get: &impl Fn(&str) -> Option<String>) -> bool {
     false
 }
 
-fn detect_color_depth(get: &impl Fn(&str) -> Option<String>, protocol: Protocol) -> ColorDepth {
-    if protocol == Protocol::Kitty || get(ENV_WT_SESSION).is_some() {
-        return ColorDepth::TrueColor;
-    }
-
-    if let Some(ct) = get(ENV_COLORTERM)
-        && TRUECOLOR_VALUES.iter().any(|&v| ct.eq_ignore_ascii_case(v))
-    {
-        return ColorDepth::TrueColor;
-    }
-
-    if let Some(prog) = get(ENV_TERM_PROGRAM)
-        && TRUECOLOR_TERM_PROGRAMS.iter().any(|&p| prog == p)
-    {
-        return ColorDepth::TrueColor;
-    }
-
-    if let Some(term) = get(ENV_TERM)
-        && TRUECOLOR_TERM_SUBSTRINGS.iter().any(|&s| term.contains(s))
-    {
-        return ColorDepth::TrueColor;
-    }
-
-    ColorDepth::Ansi256
-}
-
 struct WinSize {
     cols: u16,
     rows: u16,
@@ -256,4 +220,50 @@ fn query_winsize() -> Option<WinSize> {
 #[cfg(not(all(unix, feature = "winsize")))]
 fn query_winsize() -> Option<WinSize> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn detect(vars: &[(&str, &str)]) -> Terminal {
+        Terminal::detect_from_lookup(|key| {
+            vars.iter()
+                .find(|&&(k, _)| k == key)
+                .map(|&(_, v)| v.to_owned())
+        })
+    }
+
+    #[test]
+    fn detects_kitty_terminals_and_konsole_threshold() {
+        assert_eq!(
+            detect(&[("KITTY_WINDOW_ID", "1")]).protocol(),
+            Some(Protocol::Kitty)
+        );
+        assert_eq!(
+            detect(&[("TERM", "xterm-ghostty")]).protocol(),
+            Some(Protocol::Kitty)
+        );
+        assert_eq!(
+            detect(&[("TERM_PROGRAM", "WezTerm")]).protocol(),
+            Some(Protocol::Kitty)
+        );
+        assert_eq!(
+            detect(&[("KONSOLE_VERSION", "240802")]).protocol(),
+            Some(Protocol::Kitty)
+        );
+        assert_eq!(detect(&[("KONSOLE_VERSION", "211203")]).protocol(), None);
+    }
+
+    #[test]
+    fn multiplexer_overrides_inherited_terminal_vars() {
+        let term = detect(&[("KITTY_WINDOW_ID", "1"), ("TMUX", "/tmp/tmux-1000/default")]);
+        assert_eq!(term.multiplexer(), Multiplexer::Tmux);
+        assert_eq!(term.protocol(), None);
+        assert!(!term.is_supported());
+
+        let alacritty = detect(&[("TERM", "alacritty")]);
+        assert_eq!(alacritty.multiplexer(), Multiplexer::None);
+        assert_eq!(alacritty.protocol(), None);
+    }
 }

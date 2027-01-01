@@ -2,6 +2,17 @@
 
 All the changes made to cfi are documented here
 
+## [0.1.2] - 2027-01-02
+
+#### Faster image resizing
+
+### Changed
+- Improved `Filter::Fast` downscaling speed (~1.6-2.2x faster encoding) and reduced peak memory usage by removing the full intermediate buffer.
+
+
+---
+
+
 ## [0.1.1] - 2027-01-01
 
 #### Kitty protocol image deletion fix

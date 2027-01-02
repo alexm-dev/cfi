@@ -2,7 +2,10 @@
 
 use std::borrow::Cow;
 use std::io::{self, Write};
+use std::process;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::base64;
 use crate::encode::{EncodedImage, ImageId};
@@ -28,12 +31,35 @@ const KITTY_CONT_LAST: &[u8] = b"\x1b_Gm=0;";
 const KITTY_CURSOR_STATIC: &str = ",C=1";
 const KITTY_DELETE_PLACEMENT: &[u8] = b"\x1b_Ga=d,d=i,q=2,i=";
 const KITTY_DELETE_DATA: &[u8] = b"\x1b_Ga=d,d=I,q=2,i=";
+const KITTY_AUTO_ID_MASK: u32 = i32::MAX as u32;
+const KITTY_FIRST_AUTO_ID: u32 = 1;
+const NANOS_HIGH_SHIFT: u32 = 32;
+const SEED_SHIFT_A: u32 = 16;
+const SEED_SHIFT_B: u32 = 13;
+const SEED_MIX_MUL_A: u32 = 0x85EB_CA6B;
+const SEED_MIX_MUL_B: u32 = 0xC2B2_AE35;
 
-static NEXT_IMAGE_ID: AtomicU32 = AtomicU32::new(1);
+static NEXT_IMAGE_ID: OnceLock<AtomicU32> = OnceLock::new();
+
+// Seed per-process auto IDs from PID and time so consecutive CLI runs do not collide in scrollback.
+fn seed_image_id() -> u32 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut h = process::id() ^ (nanos as u32) ^ ((nanos >> NANOS_HIGH_SHIFT) as u32);
+    h ^= h >> SEED_SHIFT_A;
+    h = h.wrapping_mul(SEED_MIX_MUL_A);
+    h ^= h >> SEED_SHIFT_B;
+    h = h.wrapping_mul(SEED_MIX_MUL_B);
+    h ^= h >> SEED_SHIFT_A;
+    let id = h & KITTY_AUTO_ID_MASK;
+    if id == 0 { KITTY_FIRST_AUTO_ID } else { id }
+}
 
 fn next_image_id() -> ImageId {
+    let counter = NEXT_IMAGE_ID.get_or_init(|| AtomicU32::new(seed_image_id()));
     loop {
-        let id = NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed);
+        let id = counter.fetch_add(1, Ordering::Relaxed) & KITTY_AUTO_ID_MASK;
         if id != 0 {
             return ImageId::new(id);
         }
@@ -48,6 +74,7 @@ pub(crate) struct KittyParams {
     pub(crate) height: u32,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
+    pub(crate) emit_cell_size: bool,
     pub(crate) quiet_cursor: bool,
     pub(crate) explicit_id: Option<u32>,
     pub(crate) compress: bool,
@@ -89,11 +116,15 @@ pub(crate) fn encode(pixels: &[u8], params: KittyParams) -> EncodedImage {
             let comp_param = if compressed { KITTY_ZLIB_PARAM } else { "" };
             let _ = write!(
                 out,
-                "\x1b_Ga=T,f={format_code},s={},v={},c={},r={},i={},q={KITTY_QUIET_ALL}{cursor_param}{comp_param},m={more};",
-                params.width,
-                params.height,
-                params.cols,
-                params.rows,
+                "\x1b_Ga=T,f={format_code},s={},v={}",
+                params.width, params.height,
+            );
+            if params.emit_cell_size {
+                let _ = write!(out, ",c={},r={}", params.cols, params.rows);
+            }
+            let _ = write!(
+                out,
+                ",i={},q={KITTY_QUIET_ALL}{cursor_param}{comp_param},m={more};",
                 id.get(),
             );
         } else {
@@ -163,6 +194,7 @@ mod tests {
                 height: 1,
                 cols: 1,
                 rows: 1,
+                emit_cell_size: true,
                 quiet_cursor: true,
                 explicit_id: None,
                 compress: true,
@@ -197,6 +229,7 @@ mod tests {
                 height: 48,
                 cols: 10,
                 rows: 10,
+                emit_cell_size: true,
                 quiet_cursor: false,
                 explicit_id: None,
                 compress: true,
@@ -225,6 +258,7 @@ mod tests {
                 height: 64,
                 cols: 8,
                 rows: 4,
+                emit_cell_size: true,
                 quiet_cursor: false,
                 explicit_id: None,
                 compress: true,
@@ -248,6 +282,7 @@ mod tests {
                 height: 32,
                 cols: 8,
                 rows: 4,
+                emit_cell_size: true,
                 quiet_cursor: true,
                 explicit_id: Some(7),
                 compress: false,
@@ -258,5 +293,41 @@ mod tests {
         assert_eq!(payload.id(), Some(ImageId::new(7)));
         assert!(text.contains(",i=7,"));
         assert!(!text.contains(",o=z,"));
+    }
+
+    #[test]
+    fn omits_cell_size_for_native_pixel_rendering() {
+        let rgb = [10u8, 20, 30];
+        let payload = encode(
+            &rgb,
+            KittyParams {
+                pixel_format: PixelFormat::Rgb,
+                width: 1,
+                height: 1,
+                cols: 1,
+                rows: 1,
+                emit_cell_size: false,
+                quiet_cursor: true,
+                explicit_id: Some(3),
+                compress: false,
+            },
+        );
+        let text = std::str::from_utf8(payload.as_bytes()).unwrap();
+
+        assert_eq!((payload.cols(), payload.rows()), (1, 1));
+        assert!(text.starts_with("\x1b_Ga=T,f=24,s=1,v=1,i=3,q=2,C=1,m=0;"));
+        assert!(!text.contains(",c="));
+        assert!(!text.contains(",r="));
+    }
+
+    #[test]
+    fn auto_ids_are_nonzero_distinct_and_within_signed_range() {
+        let first = next_image_id().get();
+        let second = next_image_id().get();
+        assert_ne!(first, 0);
+        assert_ne!(second, 0);
+        assert_ne!(first, second);
+        assert!(first <= KITTY_AUTO_ID_MASK);
+        assert!(second <= KITTY_AUTO_ID_MASK);
     }
 }

@@ -197,7 +197,6 @@ impl Image {
                 target.cols,
                 target.rows,
                 opts.bg(),
-                opts.filter(),
             )),
         }
     }

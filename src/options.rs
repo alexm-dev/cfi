@@ -54,14 +54,14 @@ pub enum FitMode {
     Exact,
 }
 
-/// Resampling quality used when resizing or encoding an image.
+/// Resampling quality used when resizing an image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Filter {
-    /// Fast area/bilinear resizing and undithered quantization
+    /// Fast fixed-point area/bilinear resizing.
     #[default]
     Fast,
-    /// Lanczos3 resizing and Floyd-Steinberg Sixel dithering.
+    /// High-quality Lanczos3 resizing.
     Quality,
 }
 

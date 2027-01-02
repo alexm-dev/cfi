@@ -64,7 +64,7 @@ Options:
 - `--cell-px <WxH>` - override terminal cell size in pixels
 - `--id <N>` - explicit non-zero protocol image ID
 - `--fit <contain|exact>` - scaling mode (default: `contain`)
-- `--fast` - fast area/bilinear resizer and undithered Sixel
+- `--fast` - fast area/bilinear resizer
 - `--no-compress` - disable protocol payload compression
 - `--detect` - print detected protocol and exit
 

@@ -2,6 +2,18 @@
 
 All the changes made to cfi are documented here
 
+## [0.1.4] - 2027-01-02
+
+#### Sharper and faster Sixel output
+
+### Changed
+- Improved sixel color accuracy and enabled dithering in `--fast` mode.
+- Sped up Sixel encoding in `--fast` with single band emission and palette lookup.
+
+
+---
+
+
 ## [0.1.3] - 2027-01-02
 
 #### TUI CLI flags and piped window-size detection

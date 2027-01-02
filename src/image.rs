@@ -175,6 +175,7 @@ impl Image {
                     height: target.px_h,
                     cols: target.cols,
                     rows: target.rows,
+                    emit_cell_size: opts.fit() == FitMode::Exact || !term.cell_px_known(),
                     quiet_cursor: opts.area().is_some(),
                     explicit_id: opts.id(),
                     compress: opts.compression(),
@@ -409,6 +410,13 @@ mod tests {
 
         let opts = Options::new().with_area(Rect::new(2, 3, 20, 10));
         let encoded = img.encode(&term, &opts).unwrap();
+        let text = std::str::from_utf8(encoded.as_bytes()).unwrap();
         assert!(encoded.id().is_some());
+        assert!(!text.contains(",c="));
+        assert!(!text.contains(",r="));
+
+        let exact = img.encode(&term, &opts.with_fit(FitMode::Exact)).unwrap();
+        let exact_text = std::str::from_utf8(exact.as_bytes()).unwrap();
+        assert!(exact_text.contains(",c=20,r=10,"));
     }
 }

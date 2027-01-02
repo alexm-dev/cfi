@@ -123,6 +123,7 @@ pub struct Terminal {
     mux: Option<Multiplexer>,
     size_cells: (u16, u16),
     cell_px: (u16, u16),
+    cell_px_known: bool,
 }
 
 impl Terminal {
@@ -140,6 +141,7 @@ impl Terminal {
             self.size_cells = (ws.cols, ws.rows);
             if let Some(px) = ws.cell_px {
                 self.cell_px = px;
+                self.cell_px_known = true;
             }
         }
     }
@@ -163,6 +165,7 @@ impl Terminal {
             height
         };
         self.cell_px = (w, h);
+        self.cell_px_known = true;
         self
     }
 
@@ -202,6 +205,10 @@ impl Terminal {
         self.cell_px
     }
 
+    pub(crate) const fn cell_px_known(&self) -> bool {
+        self.cell_px_known
+    }
+
     /// Returns the terminal dimensions `(cols, rows)` in character cells.
     pub const fn size_cells(&self) -> (u16, u16) {
         self.size_cells
@@ -219,6 +226,7 @@ impl Terminal {
             mux,
             size_cells: (DEFAULT_COLS, DEFAULT_ROWS),
             cell_px: (DEFAULT_CELL_WIDTH_PX, DEFAULT_CELL_HEIGHT_PX),
+            cell_px_known: false,
         }
     }
 }

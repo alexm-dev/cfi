@@ -36,9 +36,9 @@ Unsupported terminals return `Error::UnsupportedTerminal` instead of a blurry fa
 cargo install cfi
 ```
 
-### Pre-build binaries
+### Pre-built binaries
 
-Download the archive for your platfom from the [Releases](https://github.com/alexm-dev/cfi/releases) page, verify agains `SHA256SUMS.txt`, and place `cfi` (`cfi.exe` on windows) on your `PATH`.
+Download the archive for your platform from the [Releases](https://github.com/alexm-dev/cfi/releases) page, verify against `SHA256SUMS.txt`, and place `cfi` (`cfi.exe` on Windows) on your `PATH`.
 
 ### From source
 
@@ -60,8 +60,13 @@ cfi --fit exact -c 60 -r 20 banner.webp
 Options:
 - `-p, --protocol <kitty|iterm2|sixel>` - override detected protocol
 - `-c, --cols <N>` / `-r, --rows <N>` - max dimensions in terminal cells
+- `-a, --area <X,Y,COLS,ROWS>` - position inside a 0-based cell rectangle (no trailing newline)
+- `--cell-px <WxH>` - override terminal cell size in pixels
+- `--id <N>` - explicit non-zero protocol image ID
 - `--fit <contain|exact>` - scaling mode (default: `contain`)
 - `--fast` - fast area/bilinear resizer and undithered Sixel
+- `--no-compress` - disable protocol payload compression
+- `--detect` - print detected protocol and exit
 
 ## Library
 

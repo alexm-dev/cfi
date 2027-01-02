@@ -2,6 +2,22 @@
 
 All the changes made to cfi are documented here
 
+## [0.1.3] - 2027-01-02
+
+#### TUI CLI flags and piped window-size detection
+
+### Added
+- Added `--area`, `--cell-px`, `--id`, `--no-compress` and `--detect` CLI flags for positioning TUI rendering.
+- Added `Options::with_id` and `Options::with_compression` to the library API.
+
+### Changed
+- Window size detection now falls back to `stderr` when `stdout` is piped.
+- CLI now checks terminal protocol support before decoding the image.
+
+
+---
+
+
 ## [0.1.2] - 2027-01-02
 
 #### Faster image resizing

@@ -52,9 +52,12 @@ cargo install --path .
 ## CLI
 
 ```sh
-cfi photo.jpg
-cfi -p sixel --fast -c 80 -r 24 photo.jpg
-cfi --fit exact -c 60 -r 20 banner.webp
+cfi photo.jpg                               # draw a single image
+cfi a.png b.jpg                             # concatenate multiple images
+cat photo.png | cfi                         # pipe from stdin (or: cfi < photo.png)
+cfi photo.jpg > photo.esc && cat photo.esc  # save terminal output and replay with cat
+cfi -p sixel --fast -c 80 -r 24 photo.jpg   # override protocol, filter and size
+cfi --fit exact -c 60 -r 20 banner.webp     # fill exact cell dimensions
 ```
 
 Options:

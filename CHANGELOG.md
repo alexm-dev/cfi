@@ -2,6 +2,19 @@
 
 All the changes made to cfi are documented here
 
+## [0.1.5] - 2027-01-02
+
+#### Multi-image concatenation and stdin piping
+
+### Added
+- Support concatenating multiple images (`cfi a.png b.jpg`).
+- Support reading image bytes from stdin via `-` or piped input.
+- Support `--` end-of-options separator and non-UTF-8 file paths.
+
+
+---
+
+
 ## [0.1.4] - 2027-01-02
 
 #### Sharper and faster Sixel output

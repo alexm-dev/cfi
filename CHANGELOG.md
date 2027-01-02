@@ -6,6 +6,10 @@ All the changes made to cfi are documented here
 
 #### Sharper and faster Sixel output
 
+### Fixed
+- Fixed consecutive `cfi` runs overwriting previous image output in Kitty.
+- Prevented slight image stretching on Kitty when the terminal reports cells size, keeping the image sharp.
+
 ### Changed
 - Improved sixel color accuracy and enabled dithering in `--fast` mode.
 - Sped up Sixel encoding in `--fast` with single band emission and palette lookup.

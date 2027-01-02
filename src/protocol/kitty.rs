@@ -23,6 +23,8 @@ const KITTY_QUIET_ALL: u8 = 2;
 const KITTY_APC_END: &[u8] = b"\x1b\\";
 const KITTY_MORE_YES: u8 = 1;
 const KITTY_MORE_NO: u8 = 0;
+const KITTY_CONT_MORE: &[u8] = b"\x1b_Gm=1;";
+const KITTY_CONT_LAST: &[u8] = b"\x1b_Gm=0;";
 const KITTY_CURSOR_STATIC: &str = ",C=1";
 const KITTY_DELETE_PLACEMENT: &[u8] = b"\x1b_Ga=d,d=i,q=2,i=";
 const KITTY_DELETE_DATA: &[u8] = b"\x1b_Ga=d,d=I,q=2,i=";
@@ -38,35 +40,48 @@ fn next_image_id() -> ImageId {
     }
 }
 
+/// Geometry and encoding parameters for Kitty graphics output.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KittyParams {
+    pub(crate) pixel_format: PixelFormat,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) cols: u16,
+    pub(crate) rows: u16,
+    pub(crate) quiet_cursor: bool,
+    pub(crate) explicit_id: Option<u32>,
+    pub(crate) compress: bool,
+}
+
 /// Encodes an RGB or RGBA pixel buffer as a chunked Kitty graphics escape payload.
-pub(crate) fn encode(
-    pixels: &[u8],
-    pixel_format: PixelFormat,
-    width: u32,
-    height: u32,
-    cols: u16,
-    rows: u16,
-    quiet_cursor: bool,
-) -> EncodedImage {
-    let id = next_image_id();
-    let format_code = match pixel_format {
+pub(crate) fn encode(pixels: &[u8], params: KittyParams) -> EncodedImage {
+    let id = params
+        .explicit_id
+        .filter(|&n| n != 0)
+        .map_or_else(next_image_id, ImageId::new);
+    let format_code = match params.pixel_format {
         PixelFormat::Rgb => KITTY_FORMAT_RGB,
         PixelFormat::Rgba => KITTY_FORMAT_RGBA,
     };
-    let (data, compressed) = maybe_compress(pixels);
+    let (data, compressed) = if params.compress {
+        maybe_compress(pixels)
+    } else {
+        (Cow::Borrowed(pixels), false)
+    };
     let total_chunks = data.len().div_ceil(KITTY_RAW_CHUNK_BYTES).max(1);
     let capacity = base64::encoded_len(data.len()) + total_chunks * KITTY_CHUNK_HEADER_OVERHEAD;
     let mut out = Vec::with_capacity(capacity);
 
     for (idx, chunk) in data.chunks(KITTY_RAW_CHUNK_BYTES).enumerate() {
-        let more = if idx + 1 < total_chunks {
-            KITTY_MORE_YES
-        } else {
-            KITTY_MORE_NO
-        };
+        let has_more = idx + 1 < total_chunks;
 
         if idx == 0 {
-            let cursor_param = if quiet_cursor {
+            let more = if has_more {
+                KITTY_MORE_YES
+            } else {
+                KITTY_MORE_NO
+            };
+            let cursor_param = if params.quiet_cursor {
                 KITTY_CURSOR_STATIC
             } else {
                 ""
@@ -74,18 +89,26 @@ pub(crate) fn encode(
             let comp_param = if compressed { KITTY_ZLIB_PARAM } else { "" };
             let _ = write!(
                 out,
-                "\x1b_Ga=T,f={format_code},s={width},v={height},c={cols},r={rows},i={},q={KITTY_QUIET_ALL}{cursor_param}{comp_param},m={more};",
+                "\x1b_Ga=T,f={format_code},s={},v={},c={},r={},i={},q={KITTY_QUIET_ALL}{cursor_param}{comp_param},m={more};",
+                params.width,
+                params.height,
+                params.cols,
+                params.rows,
                 id.get(),
             );
         } else {
-            let _ = write!(out, "\x1b_Gm={more};");
+            out.extend_from_slice(if has_more {
+                KITTY_CONT_MORE
+            } else {
+                KITTY_CONT_LAST
+            });
         }
 
         base64::encode_into(chunk, &mut out);
         out.extend_from_slice(KITTY_APC_END);
     }
 
-    EncodedImage::new(cols, rows, Some(id), out)
+    EncodedImage::new(params.cols, params.rows, Some(id), out)
 }
 
 #[cfg(feature = "kitty-zlib")]
@@ -132,7 +155,19 @@ mod tests {
     #[test]
     fn encodes_single_chunk_with_id_and_quiet_flags() {
         let rgba = [255u8, 0, 0, 255];
-        let payload = encode(&rgba, PixelFormat::Rgba, 1, 1, 1, 1, true);
+        let payload = encode(
+            &rgba,
+            KittyParams {
+                pixel_format: PixelFormat::Rgba,
+                width: 1,
+                height: 1,
+                cols: 1,
+                rows: 1,
+                quiet_cursor: true,
+                explicit_id: None,
+                compress: true,
+            },
+        );
 
         let id = payload.id().expect("kitty payload should have an id");
         let text = std::str::from_utf8(payload.as_bytes()).unwrap();
@@ -154,7 +189,19 @@ mod tests {
                 (state >> 24) as u8
             })
             .collect();
-        let payload = encode(&rgb, PixelFormat::Rgb, 32, 48, 10, 10, false);
+        let payload = encode(
+            &rgb,
+            KittyParams {
+                pixel_format: PixelFormat::Rgb,
+                width: 32,
+                height: 48,
+                cols: 10,
+                rows: 10,
+                quiet_cursor: false,
+                explicit_id: None,
+                compress: true,
+            },
+        );
         let text = std::str::from_utf8(payload.as_bytes()).unwrap();
 
         let chunks: Vec<&str> = text.split("\x1b\\").filter(|s| !s.is_empty()).collect();
@@ -170,11 +217,46 @@ mod tests {
     #[test]
     fn compresses_large_repetitive_payload_with_zlib() {
         let rgb = vec![0x42u8; KITTY_RAW_CHUNK_BYTES * 4];
-        let payload = encode(&rgb, PixelFormat::Rgb, 64, 64, 8, 4, false);
+        let payload = encode(
+            &rgb,
+            KittyParams {
+                pixel_format: PixelFormat::Rgb,
+                width: 64,
+                height: 64,
+                cols: 8,
+                rows: 4,
+                quiet_cursor: false,
+                explicit_id: None,
+                compress: true,
+            },
+        );
         let text = std::str::from_utf8(payload.as_bytes()).unwrap();
 
         assert!(text.contains(",f=24,"));
         assert!(text.contains(",o=z,"));
         assert!(payload.as_bytes().len() < rgb.len());
+    }
+
+    #[test]
+    fn honors_explicit_id_and_disabled_compression() {
+        let rgb = vec![0x42u8; KITTY_RAW_CHUNK_BYTES * 2];
+        let payload = encode(
+            &rgb,
+            KittyParams {
+                pixel_format: PixelFormat::Rgb,
+                width: 64,
+                height: 32,
+                cols: 8,
+                rows: 4,
+                quiet_cursor: true,
+                explicit_id: Some(7),
+                compress: false,
+            },
+        );
+        let text = std::str::from_utf8(payload.as_bytes()).unwrap();
+
+        assert_eq!(payload.id(), Some(ImageId::new(7)));
+        assert!(text.contains(",i=7,"));
+        assert!(!text.contains(",o=z,"));
     }
 }

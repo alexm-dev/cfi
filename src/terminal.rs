@@ -341,7 +341,9 @@ fn winsize_from_win32(
 
 #[cfg(all(unix, feature = "winsize"))]
 fn query_winsize() -> Option<WinSize> {
-    let ws = rustix::termios::tcgetwinsize(std::io::stdout()).ok()?;
+    let ws = rustix::termios::tcgetwinsize(std::io::stdout())
+        .ok()
+        .or_else(|| rustix::termios::tcgetwinsize(std::io::stderr()).ok())?;
     winsize_from_unix(ws.ws_col, ws.ws_row, ws.ws_xpixel, ws.ws_ypixel)
 }
 
@@ -353,22 +355,24 @@ fn query_winsize() -> Option<WinSize> {
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::System::Console::{
         CONSOLE_FONT_INFOEX, CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo,
-        GetCurrentConsoleFontEx, GetStdHandle, STD_OUTPUT_HANDLE,
+        GetCurrentConsoleFontEx, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
     };
 
     const WIN32_FALSE: i32 = 0;
 
-    // SAFETY: GetStdHandle is read-only lookup of a process stdout handle
-    let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
-    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-        return None;
-    }
-
-    // SAFETY: CONSOLE_SCREEN_BUFFER_INFO is plain C struct filled by the OS sys call.
-    let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { zeroed() };
-    if unsafe { GetConsoleScreenBufferInfo(handle, &mut info) } == WIN32_FALSE {
-        return None;
-    }
+    let (handle, info) = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+        .into_iter()
+        .find_map(|std_id| {
+            // SAFETY: GetStdHandle is a read-only lookup of a standard handle.
+            let handle = unsafe { GetStdHandle(std_id) };
+            if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            // SAFETY: CONSOLE_SCREEN_BUFFER_INFO is a plain C struct filled by the OS.
+            let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { zeroed() };
+            (unsafe { GetConsoleScreenBufferInfo(handle, &mut info) } != WIN32_FALSE)
+                .then_some((handle, info))
+        })?;
 
     // SAFETY: CONSOLE_FONT_INFOEX is a plain C struct with cbSize set to its byte size.
     let mut font: CONSOLE_FONT_INFOEX = unsafe { zeroed() };

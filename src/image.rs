@@ -167,18 +167,19 @@ impl Image {
         let pixels = self.resized_pixels(target.px_w, target.px_h, opts.filter());
 
         match protocol {
-            Protocol::Kitty => {
-                let quiet_cursor = opts.area().is_some();
-                Ok(protocol::kitty::encode(
-                    &pixels,
-                    self.pixel_format,
-                    target.px_w,
-                    target.px_h,
-                    target.cols,
-                    target.rows,
-                    quiet_cursor,
-                ))
-            }
+            Protocol::Kitty => Ok(protocol::kitty::encode(
+                &pixels,
+                protocol::kitty::KittyParams {
+                    pixel_format: self.pixel_format,
+                    width: target.px_w,
+                    height: target.px_h,
+                    cols: target.cols,
+                    rows: target.rows,
+                    quiet_cursor: opts.area().is_some(),
+                    explicit_id: opts.id(),
+                    compress: opts.compression(),
+                },
+            )),
             Protocol::ITerm2 => protocol::iterm2::encode(
                 &pixels,
                 self.pixel_format,

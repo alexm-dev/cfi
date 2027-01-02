@@ -66,17 +66,25 @@ pub enum Filter {
 }
 
 /// Configuration for encoding and placing an image.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Options {
     area: Option<Rect>,
     max_cells: Option<(u16, u16)>,
     bg: Option<Rgb>,
     fit: FitMode,
     filter: Filter,
+    id: Option<u32>,
+    compress: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Options {
-    /// Creates default rendering options with: `FitMode::Contain`, `Filter::Fast`
+    /// Creates default rendering options with `FitMode::Contain`, `Filter::Fast`, and compression enabled.
     pub const fn new() -> Self {
         Self {
             area: None,
@@ -84,6 +92,8 @@ impl Options {
             bg: None,
             fit: FitMode::Contain,
             filter: Filter::Fast,
+            id: None,
+            compress: true,
         }
     }
 
@@ -119,6 +129,18 @@ impl Options {
         self
     }
 
+    /// Sets an explicit non-zero protocol image ID (ignored when `0`).
+    pub const fn with_id(mut self, id: u32) -> Self {
+        self.id = if id == 0 { None } else { Some(id) };
+        self
+    }
+
+    /// Enables or disables protocol payload compression (enabled by default).
+    pub const fn with_compression(mut self, compress: bool) -> Self {
+        self.compress = compress;
+        self
+    }
+
     /// Returns the positioned terminal rectangle, if set.
     pub const fn area(&self) -> Option<Rect> {
         self.area
@@ -142,5 +164,15 @@ impl Options {
     /// Returns the active resamling and encoding quality filter.
     pub const fn filter(&self) -> Filter {
         self.filter
+    }
+
+    /// Returns the explicit protocol image ID, if set.
+    pub const fn id(&self) -> Option<u32> {
+        self.id
+    }
+
+    /// Returns `true` if protocol payload compression is enabled.
+    pub const fn compression(&self) -> bool {
+        self.compress
     }
 }
